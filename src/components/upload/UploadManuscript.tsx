@@ -158,7 +158,20 @@ export function UploadManuscript({
         fetch(`/api/jobs/${newJobId}/process`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-        }).catch((err) => console.error('Job process trigger warning:', err));
+        })
+          .then(async (res) => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.status === 'failed') {
+              setJobData({
+                id: newJobId,
+                status: 'failed',
+                stage: 'failed',
+                error: data.error || 'Transcription failed. Please try again.',
+                noteId: newNoteId,
+              });
+            }
+          })
+          .catch((err) => console.error('Job process trigger warning:', err));
       } catch (err: unknown) {
         console.error(err);
         setClientError('A network error occurred while uploading. Please try again.');

@@ -1,4 +1,27 @@
 import { z } from 'zod';
+import fs from 'fs';
+import path from 'path';
+
+function readLocalEnvFile(): Record<string, string> {
+  const result: Record<string, string> = {};
+  try {
+    const envPath = path.join(process.cwd(), '.env.local');
+    if (fs.existsSync(envPath)) {
+      const content = fs.readFileSync(envPath, 'utf8');
+      for (const line of content.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const [k, ...v] = trimmed.split('=');
+        if (k && v.length) {
+          result[k.trim()] = v.join('=').trim().replace(/^['"]|['"]$/g, '');
+        }
+      }
+    }
+  } catch {
+    // Ignore file read errors in production/serverless
+  }
+  return result;
+}
 
 const envSchema = z.object({
   // Supabase public / server variables (supports both standard Next.js prefix and direct names)
@@ -38,28 +61,32 @@ export function getEnv(): {
   siteUrl: string;
 } {
   const sanitize = (val?: string) => val?.trim().replace(/^['"]|['"]$/g, '');
+  const localEnv = readLocalEnvFile();
+
+  const getVar = (name: string) =>
+    sanitize(process.env[name]) || localEnv[name];
 
   const supabaseUrl =
-    sanitize(process.env.NEXT_PUBLIC_SUPABASE_URL) ||
-    sanitize(process.env.SUPABASE_URL) ||
+    getVar('NEXT_PUBLIC_SUPABASE_URL') ||
+    getVar('SUPABASE_URL') ||
     'https://placeholder-project.supabase.co';
 
   const supabaseAnonKey =
-    sanitize(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
-    sanitize(process.env.SUPABASE_ANON_KEY) ||
+    getVar('NEXT_PUBLIC_SUPABASE_ANON_KEY') ||
+    getVar('SUPABASE_ANON_KEY') ||
     'placeholder-anon-key';
 
   const supabaseServiceKey =
-    sanitize(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
-    sanitize(process.env.SUPABASE_SERVICE_KEY);
-  const supabaseJwtSecret = sanitize(process.env.SUPABASE_JWT_SECRET);
-  const groqApiKey = sanitize(process.env.GROQ_API_KEY);
+    getVar('SUPABASE_SERVICE_ROLE_KEY') ||
+    getVar('SUPABASE_SERVICE_KEY');
+  const supabaseJwtSecret = getVar('SUPABASE_JWT_SECRET');
+  const groqApiKey = getVar('GROQ_API_KEY');
   const groqVisionModel =
-    sanitize(process.env.GROQ_VISION_MODEL) || 'qwen/qwen3.8-27b';
+    getVar('GROQ_VISION_MODEL') || 'qwen/qwen3.8-27b';
   const groqTextModel =
-    sanitize(process.env.GROQ_TEXT_MODEL) || 'qwen/qwen3.8-27b';
+    getVar('GROQ_TEXT_MODEL') || 'qwen/qwen3.8-27b';
   const siteUrl =
-    sanitize(process.env.NEXT_PUBLIC_SITE_URL) || 'http://localhost:3000';
+    getVar('NEXT_PUBLIC_SITE_URL') || 'http://localhost:3000';
 
   return {
     supabaseUrl,

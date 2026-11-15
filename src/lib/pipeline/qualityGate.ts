@@ -7,21 +7,21 @@ import sharp from 'sharp';
 export const QUALITY_THRESHOLDS = {
   /**
    * Minimum variance of Laplacian for an image to be considered in-focus.
-   * Images below this score are blurry and difficult for OCR models to decipher.
+   * Images below this score are severely blurred and difficult for OCR models to decipher.
    */
-  MIN_BLUR_SCORE: 65,
+  MIN_BLUR_SCORE: 35,
 
   /**
    * Minimum average brightness (0-255 scale).
-   * Images below this score are severely underexposed or in poor shadow.
+   * Images below this score are severely underexposed or in near total shadow.
    */
-  MIN_BRIGHTNESS: 35,
+  MIN_BRIGHTNESS: 25,
 
   /**
    * Maximum average brightness (0-255 scale).
-   * Images above this score suffer from direct flash glare or washout.
+   * Images above this score suffer from direct flash glare or total washout.
    */
-  MAX_BRIGHTNESS: 245,
+  MAX_BRIGHTNESS: 250,
 } as const;
 
 export interface QualityGateOptions {

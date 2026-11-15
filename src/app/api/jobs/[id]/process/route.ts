@@ -83,8 +83,9 @@ export async function POST(
           error: result.error || 'Pipeline processing failed',
           jobId,
           noteId: job.note_id,
+          status: 'failed',
         },
-        { status: 422 }
+        { status: 200 }
       );
     }
 
