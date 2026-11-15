@@ -52,7 +52,7 @@ for (const { val, reason } of invalidUsernames) {
 
 // 3. Reserved Usernames
 console.log('\nTesting Reserved Usernames:');
-const reservedToTest = ['admin', 'api', 'login', 'signup', 'logout', 'settings', 'about', 'dashboard', 'new', 'auth', '_next'];
+const reservedToTest = RESERVED_USERNAMES;
 for (const r of reservedToTest) {
   const result = usernameSchema.safeParse(r);
   assert(!result.success, `Reject reserved username: "${r}"`);

@@ -71,7 +71,6 @@ export function verifyAndFlag(
   let match: RegExpExecArray | null;
 
   while ((match = markerRegex.exec(cleanedMarkdown)) !== null) {
-    const rawMatch = match[0];
     const word = match[1].trim();
     const charIndex = match.index;
 

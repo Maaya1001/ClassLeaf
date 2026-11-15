@@ -65,6 +65,9 @@ async function runPipelineUnitTests() {
   // ---------------------------------------------------------------------------
   console.log('\n2. Testing Quality Gate (Blur & Brightness Checks):');
 
+  // 2. Quality Gate Thresholds
+  assert(QUALITY_THRESHOLDS.MIN_BLUR_SCORE === 35, 'QUALITY_THRESHOLDS.MIN_BLUR_SCORE is 35');
+
   // 2a. Sharp fixture with high-contrast text lines
   const sharpSvg = `
     <svg width="600" height="400">

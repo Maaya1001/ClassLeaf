@@ -4,7 +4,7 @@ import { preprocessImage } from '@/lib/pipeline/preprocess';
 import { assessImageQuality } from '@/lib/pipeline/qualityGate';
 import { extractText, ExtractedLine } from '@/lib/pipeline/extract';
 import { cleanAndStructure } from '@/lib/pipeline/clean';
-import { verifyAndFlag, NoteFlag } from '@/lib/pipeline/verify';
+import { verifyAndFlag } from '@/lib/pipeline/verify';
 
 export interface PipelineJobParams {
   jobId: string;

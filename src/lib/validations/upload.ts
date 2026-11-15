@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_FILE_SIZE_BYTES,
-  MAX_IMAGES_PER_UPLOAD,
 } from '@/lib/constants/upload';
 
 export const uploadMetadataSchema = z.object({

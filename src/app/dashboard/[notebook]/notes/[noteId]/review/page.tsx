@@ -3,6 +3,12 @@ import { createClient } from '@/lib/supabase/server';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import Link from 'next/link';
 
+interface FlagItem {
+  word?: string;
+  confidence?: number;
+  reason?: string;
+}
+
 interface ReviewPageProps {
   params: Promise<{ notebook: string; noteId: string }>;
 }
@@ -57,7 +63,7 @@ export default async function NoteReviewPage({ params }: ReviewPageProps) {
     .eq('note_id', note.id)
     .order('order_index', { ascending: true });
 
-  const flagsList = Array.isArray(note.flags) ? note.flags : [];
+  const flagsList = (Array.isArray(note.flags) ? note.flags : []) as unknown as FlagItem[];
 
   return (
     <div className="min-h-screen bg-[var(--canvas)] text-[var(--text-primary)] flex flex-col justify-between">
@@ -220,12 +226,12 @@ export default async function NoteReviewPage({ params }: ReviewPageProps) {
                 Flagged Words ({flagsList.length})
               </span>
               <div className="flex flex-wrap gap-2">
-                {flagsList.map((flag: any, idx: number) => (
+                {flagsList.map((flag: FlagItem, idx: number) => (
                   <span
                     key={idx}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--status-flagged-bg)] text-[var(--status-flagged-text)] text-[12px] font-mono border border-[var(--status-flagged-border)]"
                   >
-                    <span>{flag.word || flag}</span>
+                    <span>{flag.word || String(flag)}</span>
                     {flag.confidence && (
                       <span className="text-[10px] opacity-75">
                         ({Math.round(flag.confidence * 100)}%)

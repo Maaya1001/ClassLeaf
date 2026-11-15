@@ -3,7 +3,6 @@
 import React, { useState, useRef, useEffect, useTransition } from 'react';
 import Link from 'next/link';
 import {
-  MAX_FILE_SIZE_BYTES,
   MAX_IMAGES_PER_UPLOAD,
   STAGE_LABELS,
   STAGES_ORDER,
