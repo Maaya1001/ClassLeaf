@@ -6,7 +6,9 @@ import { MAX_IMAGES_PER_UPLOAD } from '@/lib/constants/upload';
 import { checkUserUploadLimits } from '@/lib/limits';
 
 export async function POST(request: Request) {
+  console.log('\n[DEBUG:UPLOAD] === POST /api/upload called ===');
   if (!verifyCsrfOrigin(request)) {
+    console.warn('[DEBUG:UPLOAD] CSRF check failed');
     return NextResponse.json(
       { error: 'Invalid origin or CSRF check failed' },
       { status: 403 }
@@ -20,12 +22,15 @@ export async function POST(request: Request) {
     } = await supabase.auth.getUser();
 
     if (!user) {
+      console.warn('[DEBUG:UPLOAD] Unauthorized - no active user session');
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    console.log(`[DEBUG:UPLOAD] Authenticated user: ${user.id} (${user.email})`);
 
     // Check hourly and daily abuse limits
     const limitCheck = await checkUserUploadLimits(supabase, user.id);
     if (!limitCheck.allowed) {
+      console.warn('[DEBUG:UPLOAD] Limit check failed:', limitCheck.error);
       return NextResponse.json({ error: limitCheck.error }, { status: 429 });
     }
 
@@ -33,6 +38,8 @@ export async function POST(request: Request) {
     const notebookId = formData.get('notebookId') as string;
     const title = (formData.get('title') as string)?.trim();
     const files = formData.getAll('images') as File[];
+
+    console.log(`[DEBUG:UPLOAD] notebookId: ${notebookId}, title: "${title}", files: ${files?.length}`);
 
     if (!notebookId) {
       return NextResponse.json(
@@ -65,12 +72,15 @@ export async function POST(request: Request) {
     }
 
     // Validate each image
+    console.log(`[DEBUG:UPLOAD] Validating ${files.length} image files...`);
     for (const file of files) {
       const validation = validateImageFile(file);
       if (!validation.valid) {
+        console.warn(`[DEBUG:UPLOAD] File validation failed for ${file.name}: ${validation.error}`);
         return NextResponse.json({ error: validation.error }, { status: 400 });
       }
     }
+    console.log('[DEBUG:UPLOAD] All files validated successfully');
 
     // Verify notebook ownership
     const { data: notebook, error: nbError } = await supabase
@@ -81,11 +91,13 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (nbError || !notebook) {
+      console.warn(`[DEBUG:UPLOAD] Notebook access check failed. notebookId: ${notebookId}, error:`, nbError);
       return NextResponse.json(
         { error: 'Notebook not found or you do not have permission' },
         { status: 404 }
       );
     }
+    console.log(`[DEBUG:UPLOAD] Notebook verified: ${notebook.id}`);
 
     // 1. Create draft note
     const { data: note, error: noteError } = await supabase
@@ -101,12 +113,13 @@ export async function POST(request: Request) {
       .single();
 
     if (noteError || !note) {
-      console.error('Note creation error:', noteError);
+      console.error('[DEBUG:UPLOAD] Note creation error:', noteError);
       return NextResponse.json(
         { error: 'Failed to create draft note' },
         { status: 500 }
       );
     }
+    console.log(`[DEBUG:UPLOAD] Draft note created with ID: ${note.id}`);
 
     // 2. Upload images to private storage bucket under owner's user ID folder
     const uploadedImagesData: { storage_path: string; order_index: number }[] = [];
@@ -120,6 +133,8 @@ export async function POST(request: Request) {
       const uniqueFilename = `${index + 1}_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${safeExt}`;
       const storagePath = `${user.id}/${note.id}/${uniqueFilename}`;
 
+      console.log(`[DEBUG:UPLOAD] Uploading image ${index + 1}/${files.length} (${file.name}, ${file.size} bytes) -> storage path: ${storagePath}`);
+
       const arrayBuffer = await file.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
 
@@ -131,7 +146,7 @@ export async function POST(request: Request) {
         });
 
       if (uploadError) {
-        console.error('Storage upload error:', uploadError);
+        console.error(`[DEBUG:UPLOAD] Storage upload error for ${file.name}:`, uploadError);
         return NextResponse.json(
           { error: `Failed to upload image: ${file.name}` },
           { status: 500 }
@@ -143,6 +158,7 @@ export async function POST(request: Request) {
         order_index: index,
       });
     }
+    console.log(`[DEBUG:UPLOAD] Successfully stored ${uploadedImagesData.length} images in storage`);
 
     // 3. Insert images rows
     const imagesInsertPayload = uploadedImagesData.map((img) => ({
@@ -157,12 +173,13 @@ export async function POST(request: Request) {
       .insert(imagesInsertPayload);
 
     if (imagesError) {
-      console.error('Images db insert error:', imagesError);
+      console.error('[DEBUG:UPLOAD] Images db insert error:', imagesError);
       return NextResponse.json(
         { error: 'Failed to record image metadata' },
         { status: 500 }
       );
     }
+    console.log('[DEBUG:UPLOAD] Recorded image metadata in database');
 
     // 4. Create async processing job
     const initialLog = [
@@ -186,12 +203,14 @@ export async function POST(request: Request) {
       .single();
 
     if (jobError || !job) {
-      console.error('Job creation error:', jobError);
+      console.error('[DEBUG:UPLOAD] Job creation error:', jobError);
       return NextResponse.json(
         { error: 'Failed to create processing job' },
         { status: 500 }
       );
     }
+
+    console.log(`[DEBUG:UPLOAD] Successfully created job: ${job.id}. Upload finished.\n`);
 
     return NextResponse.json(
       {
@@ -202,7 +221,7 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (error) {
-    console.error('Upload route error:', error);
+    console.error('[DEBUG:UPLOAD] Unhandled upload route error:', error);
     return NextResponse.json(
       { error: 'Internal server error during upload' },
       { status: 500 }

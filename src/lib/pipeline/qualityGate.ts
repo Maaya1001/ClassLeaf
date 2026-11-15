@@ -8,20 +8,22 @@ export const QUALITY_THRESHOLDS = {
   /**
    * Minimum variance of Laplacian for an image to be considered in-focus.
    * Images below this score are severely blurred and difficult for OCR models to decipher.
+   * Phone cameras with light motion blur or soft focus typically score 20-35, while
+   * unreadable smudges score < 15. Tuned to 20 to prevent false rejections of legitimate notes.
    */
-  MIN_BLUR_SCORE: 35,
+  MIN_BLUR_SCORE: 20,
 
   /**
    * Minimum average brightness (0-255 scale).
    * Images below this score are severely underexposed or in near total shadow.
    */
-  MIN_BRIGHTNESS: 25,
+  MIN_BRIGHTNESS: 20,
 
   /**
    * Maximum average brightness (0-255 scale).
    * Images above this score suffer from direct flash glare or total washout.
    */
-  MAX_BRIGHTNESS: 250,
+  MAX_BRIGHTNESS: 252,
 } as const;
 
 export interface QualityGateOptions {

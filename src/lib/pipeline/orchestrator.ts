@@ -17,6 +17,7 @@ export interface PipelineResult {
   jobId: string;
   noteId: string;
   error?: string;
+  technicalError?: string;
   flagsCount?: number;
 }
 
@@ -117,8 +118,10 @@ export async function runPipelineJob({
       .eq('id', jobId);
   };
 
+  console.log(`\n[DEBUG:PIPELINE] === runPipelineJob started for Job: ${jobId}, Note: ${noteId} ===`);
   try {
     // 0. Fetch Note and Associated Images
+    console.log(`[DEBUG:PIPELINE] Fetching note ${noteId}...`);
     const { data: note, error: noteError } = await supabase
       .from('notes')
       .select('id, title, notebook_id')
@@ -126,8 +129,10 @@ export async function runPipelineJob({
       .single();
 
     if (noteError || !note) {
+      console.error(`[DEBUG:PIPELINE] Note fetch error:`, noteError);
       throw new Error(`Note ${noteId} not found in database.`);
     }
+    console.log(`[DEBUG:PIPELINE] Note found: "${note.title}", notebookId: ${note.notebook_id}`);
 
     const { data: images, error: imagesError } = await supabase
       .from('images')
@@ -136,8 +141,10 @@ export async function runPipelineJob({
       .order('order_index', { ascending: true });
 
     if (imagesError || !images || images.length === 0) {
+      console.error(`[DEBUG:PIPELINE] No images found for note ${noteId}:`, imagesError);
       throw new Error('No manuscript images found for this note.');
     }
+    console.log(`[DEBUG:PIPELINE] Retrieved ${images.length} images from database for note ${noteId}`);
 
     // Set status to processing
     await supabase
@@ -159,6 +166,7 @@ export async function runPipelineJob({
       const pageNum = i + 1;
       const stageStart = Date.now();
 
+      console.log(`\n[DEBUG:PIPELINE] [Page ${pageNum}/${images.length}] Downloading from storage: ${img.storage_path}...`);
       await appendAndSyncLog(
         'preparing_photo',
         `Preparing page ${pageNum} (EXIF auto-rotation, contrast calibration, sharpness test)...`
@@ -170,19 +178,25 @@ export async function runPipelineJob({
         .download(img.storage_path);
 
       if (downloadError || !fileData) {
+        console.error(`[DEBUG:PIPELINE] Storage download error for page ${pageNum}:`, downloadError);
         throw new Error(`Failed to download page ${pageNum} from storage: ${downloadError?.message}`);
       }
 
       const inputBuffer = Buffer.from(await fileData.arrayBuffer());
+      console.log(`[DEBUG:PIPELINE] [Page ${pageNum}] Downloaded ${inputBuffer.length} bytes. Running preprocessing (sharp)...`);
 
       // Stage 1: Preprocess
       const preprocessed = await preprocessImage(inputBuffer);
+      console.log(`[DEBUG:PIPELINE] [Page ${pageNum}] Preprocessed image ready: ${preprocessed.width}x${preprocessed.height}, ${preprocessed.buffer.length} bytes`);
 
       // Stage 2: Quality Gate
+      console.log(`[DEBUG:PIPELINE] [Page ${pageNum}] Running Quality Gate (Laplacian blur variance + brightness check)...`);
       const quality = await assessImageQuality(preprocessed.buffer);
       const stageDuration = Date.now() - stageStart;
+      console.log(`[DEBUG:PIPELINE] [Page ${pageNum}] Quality assessment: passed=${quality.passed}, blurScore=${quality.blurScore}, brightness=${quality.brightness}, reason=${quality.reason || 'none'}`);
 
       if (!quality.passed) {
+        console.warn(`[DEBUG:PIPELINE] [Page ${pageNum}] Quality Gate FAILED: ${quality.friendlyMessage} (Details: ${quality.technicalDetails})`);
         // Mark image quality status in DB
         await supabase
           .from('images')
@@ -217,6 +231,7 @@ export async function runPipelineJob({
           jobId,
           noteId,
           error: friendlyMessage,
+          technicalError: quality.technicalDetails,
         };
       }
 
@@ -242,6 +257,7 @@ export async function runPipelineJob({
     // -------------------------------------------------------------------------
     // STAGE 3: Extract Handwriting (Vision Model)
     // -------------------------------------------------------------------------
+    console.log(`\n[DEBUG:PIPELINE] Starting Stage 3: Vision Extraction for ${preprocessedImages.length} pages...`);
     await appendAndSyncLog(
       'reading_handwriting',
       `Reading handwriting across ${preprocessedImages.length} manuscript pages using vision model...`
@@ -252,6 +268,7 @@ export async function runPipelineJob({
     for (const page of preprocessedImages) {
       const stageStart = Date.now();
 
+      console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Calling vision model extractor...`);
       await appendAndSyncLog(
         'reading_handwriting',
         `Extracting handwriting lines from page ${page.pageNum}...`
@@ -259,6 +276,7 @@ export async function runPipelineJob({
 
       const extractResult = await retryWithBackoff(async (attempt) => {
         if (attempt > 1) {
+          console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Extraction retry attempt ${attempt}...`);
           await appendAndSyncLog(
             'reading_handwriting',
             `Retrying page ${page.pageNum} extraction (attempt ${attempt})...`
@@ -271,6 +289,7 @@ export async function runPipelineJob({
         );
       });
 
+      console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Extraction succeeded: ${extractResult.lines.length} lines transcribed.`);
       allExtractedLines.push(...extractResult.lines);
       const stageDuration = Date.now() - stageStart;
 
@@ -285,6 +304,7 @@ export async function runPipelineJob({
     // STAGE 4: Clean & Structure Markdown
     // -------------------------------------------------------------------------
     const cleanStart = Date.now();
+    console.log(`\n[DEBUG:PIPELINE] Starting Stage 4: Clean & Structure Markdown (${allExtractedLines.length} lines)...`);
     await appendAndSyncLog(
       'cleaning_text',
       'Structuring handwritten manuscript into clean Markdown, formatting lists and equations...'
@@ -292,6 +312,7 @@ export async function runPipelineJob({
 
     const cleanResult = await retryWithBackoff(async (attempt) => {
       if (attempt > 1) {
+        console.log(`[DEBUG:PIPELINE] Clean stage retry attempt ${attempt}...`);
         await appendAndSyncLog(
           'cleaning_text',
           `Retrying markdown cleanup (attempt ${attempt})...`
@@ -305,6 +326,7 @@ export async function runPipelineJob({
     });
 
     const cleanDuration = Date.now() - cleanStart;
+    console.log(`[DEBUG:PIPELINE] Clean stage succeeded in ${cleanDuration}ms. Output length: ${cleanResult.markdown.length} characters.`);
     await appendAndSyncLog(
       'cleaning_text',
       'Manuscript successfully structured into Markdown format.',
@@ -315,6 +337,7 @@ export async function runPipelineJob({
     // STAGE 5: Verify & Flag
     // -------------------------------------------------------------------------
     const verifyStart = Date.now();
+    console.log(`\n[DEBUG:PIPELINE] Starting Stage 5: Verify & Flag...`);
     await appendAndSyncLog(
       'checking_mistakes',
       'Comparing extraction against cleaned text to flag uncertain words and model edits...'
@@ -322,6 +345,7 @@ export async function runPipelineJob({
 
     const verification = verifyAndFlag(allExtractedLines, cleanResult.markdown);
     const verifyDuration = Date.now() - verifyStart;
+    console.log(`[DEBUG:PIPELINE] Verification complete in ${verifyDuration}ms. Flagged tokens: ${verification.flaggedCount}`);
 
     await appendAndSyncLog(
       'checking_mistakes',
@@ -332,6 +356,7 @@ export async function runPipelineJob({
     // -------------------------------------------------------------------------
     // Save Final Draft Note and Complete Job
     // -------------------------------------------------------------------------
+    console.log(`[DEBUG:PIPELINE] Updating note ${noteId} content and flags in database...`);
     const { error: updateNoteError } = await supabase
       .from('notes')
       .update({
@@ -342,6 +367,7 @@ export async function runPipelineJob({
       .eq('id', noteId);
 
     if (updateNoteError) {
+      console.error(`[DEBUG:PIPELINE] Failed to save draft note:`, updateNoteError);
       throw new Error(`Failed to save draft note content: ${updateNoteError.message}`);
     }
 
@@ -350,6 +376,7 @@ export async function runPipelineJob({
       'Draft note ready for owner review and publishing.'
     );
 
+    console.log(`[DEBUG:PIPELINE] Updating job ${jobId} status to 'draft_ready'...`);
     await supabase
       .from('jobs')
       .update({
@@ -360,6 +387,8 @@ export async function runPipelineJob({
       })
       .eq('id', jobId);
 
+    console.log(`[DEBUG:PIPELINE] === Pipeline COMPLETED successfully for Job ${jobId} ===\n`);
+
     return {
       success: true,
       jobId,
@@ -367,7 +396,7 @@ export async function runPipelineJob({
       flagsCount: verification.flaggedCount,
     };
   } catch (error) {
-    console.error('Pipeline job failure:', error);
+    console.error('\n[DEBUG:PIPELINE] FATAL PIPELINE EXCEPTION:', error);
     const technicalError = error instanceof Error ? error.message : String(error);
 
     // Provide friendly error message to avoid exposing raw stack or keys
@@ -402,6 +431,7 @@ export async function runPipelineJob({
       jobId,
       noteId,
       error: friendlyMessage,
+      technicalError,
     };
   }
 }
