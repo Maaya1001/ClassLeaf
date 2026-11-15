@@ -114,7 +114,12 @@ export class GroqVisionExtractor implements TextExtractor {
       const errorMessage =
         errorJson?.error?.message ||
         `Groq API extraction failed with HTTP ${response.status}`;
-      throw new Error(`Groq vision extraction error: ${errorMessage}`);
+      const retryAfter = response.headers.get('retry-after');
+      throw new Error(
+        `Groq vision extraction error: ${errorMessage}${
+          retryAfter ? ` (retry-after: ${retryAfter}s)` : ''
+        }`
+      );
     }
 
     const data = await response.json();

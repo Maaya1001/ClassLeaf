@@ -19,7 +19,7 @@ export interface PreprocessResult {
  * Stage 1: Preprocess Image
  * 
  * - Auto-rotates using EXIF orientation metadata.
- * - Resizes large smartphone camera images to fit within max dimensions (default 2048x2048).
+ * - Resizes large smartphone camera images to fit within max dimensions (default 1536x1536).
  * - Normalizes dynamic range and boosts contrast to make handwritten strokes clear.
  * - Outputs clean JPEG buffer for downstream OCR and quality inspection.
  */
@@ -27,7 +27,7 @@ export async function preprocessImage(
   inputBuffer: Buffer,
   options: PreprocessOptions = {}
 ): Promise<PreprocessResult> {
-  const { maxWidth = 2048, maxHeight = 2048, quality = 88 } = options;
+  const { maxWidth = 1536, maxHeight = 1536, quality = 85 } = options;
   const originalSize = inputBuffer.length;
 
   const image = sharp(inputBuffer);

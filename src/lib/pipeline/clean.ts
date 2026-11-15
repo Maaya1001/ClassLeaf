@@ -77,7 +77,12 @@ export async function cleanAndStructure(
     const errorMessage =
       errorJson?.error?.message ||
       `Groq API clean stage failed with HTTP ${response.status}`;
-    throw new Error(`Groq cleanup error: ${errorMessage}`);
+    const retryAfter = response.headers.get('retry-after');
+    throw new Error(
+      `Groq cleanup error: ${errorMessage}${
+        retryAfter ? ` (retry-after: ${retryAfter}s)` : ''
+      }`
+    );
   }
 
   const data = await response.json();

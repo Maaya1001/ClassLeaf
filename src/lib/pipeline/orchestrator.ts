@@ -53,12 +53,54 @@ export async function withTimeout<T>(
 }
 
 /**
- * Retry helper with exponential backoff for Groq LLM API calls
+ * Helper to extract exact rate limit delay requested by Groq (in milliseconds)
+ */
+export function extractRateLimitDelayMs(errorText: string): number | null {
+  if (!errorText) return null;
+
+  // Match "Please try again in 12.3675s" or similar
+  const secMatch = errorText.match(/try again in ([\d\.]+)s/i);
+  if (secMatch && secMatch[1]) {
+    const seconds = parseFloat(secMatch[1]);
+    if (!isNaN(seconds)) {
+      // Add 1.5s safety margin to guarantee the window is open
+      return Math.ceil((seconds + 1.5) * 1000);
+    }
+  }
+
+  // Match "Please try again in 1m20s"
+  const minSecMatch = errorText.match(/try again in (?:(\d+)m)?([\d\.]+)s/i);
+  if (minSecMatch) {
+    const mins = minSecMatch[1] ? parseInt(minSecMatch[1], 10) : 0;
+    const secs = minSecMatch[2] ? parseFloat(minSecMatch[2]) : 0;
+    return Math.ceil((mins * 60 + secs + 1.5) * 1000);
+  }
+
+  // Check Retry-After: XXs header
+  const retryAfterMatch = errorText.match(/retry-after:\s*(\d+)/i);
+  if (retryAfterMatch && retryAfterMatch[1]) {
+    const seconds = parseInt(retryAfterMatch[1], 10);
+    if (!isNaN(seconds)) {
+      return Math.ceil((seconds + 1.5) * 1000);
+    }
+  }
+
+  // Fallback for general rate limit errors without explicit time
+  if (errorText.toLowerCase().includes('rate limit')) {
+    return 14000;
+  }
+
+  return null;
+}
+
+/**
+ * Retry helper with smart rate-limit detection and exponential backoff for Groq LLM API calls
  */
 export async function retryWithBackoff<T>(
   fn: (attempt: number) => Promise<T>,
-  maxRetries: number = 2,
-  baseDelayMs: number = 1500
+  maxRetries: number = 3,
+  baseDelayMs: number = 1500,
+  onRetry?: (nextAttempt: number, delayMs: number, reason: string) => Promise<void> | void
 ): Promise<T> {
   let lastError: unknown;
 
@@ -68,7 +110,25 @@ export async function retryWithBackoff<T>(
     } catch (err) {
       lastError = err;
       if (attempt <= maxRetries) {
-        const delay = baseDelayMs * Math.pow(2, attempt - 1);
+        const errText = err instanceof Error ? err.message : String(err);
+        const rateLimitDelay = extractRateLimitDelayMs(errText);
+        const isRateLimit = Boolean(rateLimitDelay);
+        const delay = rateLimitDelay ?? baseDelayMs * Math.pow(2, attempt - 1);
+
+        const reason = isRateLimit
+          ? `Rate limit reached. Automatically waiting ${Math.round(delay / 1000)}s for capacity to replenish...`
+          : `Transient error (${errText.slice(0, 80)}...). Retrying in ${(delay / 1000).toFixed(1)}s...`;
+
+        console.log(`[DEBUG:PIPELINE] retryWithBackoff: attempt ${attempt} failed. ${reason}`);
+
+        if (onRetry) {
+          try {
+            await onRetry(attempt + 1, delay, reason);
+          } catch {
+            // Non-blocking notification error
+          }
+        }
+
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }
@@ -274,20 +334,24 @@ export async function runPipelineJob({
         `Extracting handwriting lines from page ${page.pageNum}...`
       );
 
-      const extractResult = await retryWithBackoff(async (attempt) => {
-        if (attempt > 1) {
-          console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Extraction retry attempt ${attempt}...`);
+      const extractResult = await retryWithBackoff(
+        async () => {
+          return withTimeout(
+            extractText(page.buffer, 'image/jpeg'),
+            45000,
+            `Extraction for page ${page.pageNum}`
+          );
+        },
+        3, // up to 3 retries (sufficient to wait out rate limit replenishments)
+        2000,
+        async (nextAttempt, delayMs, reason) => {
+          console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Retry #${nextAttempt}: ${reason}`);
           await appendAndSyncLog(
             'reading_handwriting',
-            `Retrying page ${page.pageNum} extraction (attempt ${attempt})...`
+            `Page ${page.pageNum} (attempt ${nextAttempt}): ${reason}`
           );
         }
-        return withTimeout(
-          extractText(page.buffer, 'image/jpeg'),
-          45000,
-          `Extraction for page ${page.pageNum}`
-        );
-      });
+      );
 
       console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Extraction succeeded: ${extractResult.lines.length} lines transcribed.`);
       allExtractedLines.push(...extractResult.lines);
@@ -298,6 +362,11 @@ export async function runPipelineJob({
         `Page ${page.pageNum} extracted: ${extractResult.lines.length} lines transcribed.`,
         stageDuration
       );
+
+      // Add a 1.2-second breather between pages to pace token consumption smoothly
+      if (page.pageNum < preprocessedImages.length) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -310,20 +379,24 @@ export async function runPipelineJob({
       'Structuring handwritten manuscript into clean Markdown, formatting lists and equations...'
     );
 
-    const cleanResult = await retryWithBackoff(async (attempt) => {
-      if (attempt > 1) {
-        console.log(`[DEBUG:PIPELINE] Clean stage retry attempt ${attempt}...`);
+    const cleanResult = await retryWithBackoff(
+      async () => {
+        return withTimeout(
+          cleanAndStructure(allExtractedLines, { sessionTitle: note.title }),
+          45000,
+          'Markdown cleanup'
+        );
+      },
+      3,
+      2000,
+      async (nextAttempt, delayMs, reason) => {
+        console.log(`[DEBUG:PIPELINE] [Clean Stage] Retry #${nextAttempt}: ${reason}`);
         await appendAndSyncLog(
           'cleaning_text',
-          `Retrying markdown cleanup (attempt ${attempt})...`
+          `Markdown formatting (attempt ${nextAttempt}): ${reason}`
         );
       }
-      return withTimeout(
-        cleanAndStructure(allExtractedLines, { sessionTitle: note.title }),
-        45000,
-        'Markdown cleanup'
-      );
-    });
+    );
 
     const cleanDuration = Date.now() - cleanStart;
     console.log(`[DEBUG:PIPELINE] Clean stage succeeded in ${cleanDuration}ms. Output length: ${cleanResult.markdown.length} characters.`);

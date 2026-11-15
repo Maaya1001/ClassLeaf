@@ -14,6 +14,10 @@ import {
   EXTRACTION_SYSTEM_PROMPT,
   CLEANUP_SYSTEM_PROMPT,
 } from '../src/lib/pipeline/prompts';
+import {
+  extractRateLimitDelayMs,
+  retryWithBackoff,
+} from '../src/lib/pipeline/orchestrator';
 
 let passed = 0;
 let failed = 0;
@@ -222,6 +226,42 @@ Natural join merges tables with common attribute names.`;
     CLEANUP_SYSTEM_PROMPT.includes('NEVER change, approximate, or re-calculate numbers'),
     'CLEANUP_SYSTEM_PROMPT forbids changing formulas and numbers'
   );
+
+  // ---------------------------------------------------------------------------
+  // 6. Rate Limit Recovery & Retry Backoff Tests
+  // ---------------------------------------------------------------------------
+  console.log('\n6. Testing Rate Limit Recovery & Retry Backoff:');
+  const userGroqError =
+    'Groq vision extraction error: Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_01ks5qq6p0epv9qmpweb3en0h8` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 7154, Requested 2495. Please try again in 12.3675s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing';
+
+  const parsedDelay = extractRateLimitDelayMs(userGroqError);
+  assert(
+    parsedDelay !== null && parsedDelay >= 13800 && parsedDelay <= 14000,
+    `Correctly extracts 12.3675s rate limit wait (+1.5s margin -> ${parsedDelay}ms)`
+  );
+
+  const retryAfterError = 'Groq API extraction failed with HTTP 429 (retry-after: 5s)';
+  const parsedRetryAfter = extractRateLimitDelayMs(retryAfterError);
+  assert(
+    parsedRetryAfter !== null && parsedRetryAfter === 6500,
+    `Correctly parses retry-after: 5s (+1.5s margin -> ${parsedRetryAfter}ms)`
+  );
+
+  // Test retryWithBackoff with transient error
+  let attemptsMade = 0;
+  const retryResult = await retryWithBackoff(
+    async () => {
+      attemptsMade++;
+      if (attemptsMade < 2) {
+        throw new Error('Transient network glitch');
+      }
+      return 'recovered_data';
+    },
+    2,
+    10 // fast 10ms delay for unit test
+  );
+  assert(retryResult === 'recovered_data', 'retryWithBackoff recovers after transient failure');
+  assert(attemptsMade === 2, `retryWithBackoff performed exactly 2 attempts (took ${attemptsMade})`);
 
   console.log(`\n======================================================`);
   console.log(`Pipeline Unit Test Results: ${passed} passed, ${failed} failed.`);

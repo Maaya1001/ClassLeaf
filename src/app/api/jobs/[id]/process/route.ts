@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { verifyCsrfOrigin } from '@/lib/security';
 import { runPipelineJob } from '@/lib/pipeline/orchestrator';
 
-export const maxDuration = 60; // Allow sufficient time for async pipeline execution
+export const maxDuration = 180; // Allow sufficient time for async pipeline execution across multi-page batches
 
 export async function POST(
   request: Request,
