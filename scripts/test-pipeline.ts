@@ -915,6 +915,64 @@ Natural join merges tables with common attribute names.`;
   }
   assert(zodRejected, 'Invalid combined JSON structure is rejected by Zod with clear error');
 
+  // ---------------------------------------------------------------------------
+  console.log('\n11. Testing Strengthened verifyAndFlag Silent-Change Detection:');
+  // ---------------------------------------------------------------------------
+  const silentLines = [
+    { text: 'The reaction rate is 3.14 mol per second', uncertainWords: [] },
+    { text: 'Kinetic energy equals 0.5 m v2', uncertainWords: [] },
+    { text: 'Newton proved the theorem in 1687', uncertainWords: [] },
+  ];
+
+  // Number changed (3.14 -> 3.1), number dropped (1687), and a complete word substitution
+  const alteredMarkdown =
+    'The reaction rate is 3.1 mol per second\n\nKinetic energy equals 0.5 m v2\n\nGalileo demonstrated the theorem';
+  const silentResult = verifyAndFlag(silentLines, alteredMarkdown);
+  const alteredFlags = silentResult.flags.filter((f) => f.reason === 'model_altered');
+  const alteredWords = alteredFlags.map((f) => f.word);
+
+  assert(
+    alteredFlags.some((f) => f.word === '31' && f.originalWord === '314'),
+    `Changed/rounded number is flagged (3.14 -> 3.1) -> ${JSON.stringify(alteredWords)}`
+  );
+  assert(
+    alteredFlags.some((f) => f.word === '1687' && f.position.charIndex === -1),
+    'Dropped number (1687) is flagged with charIndex -1'
+  );
+  assert(
+    alteredFlags.some((f) => f.word === 'galileo' && f.originalWord === undefined),
+    'Complete word substitution (edit distance > 4: Newton -> Galileo) is flagged'
+  );
+  assert(
+    alteredFlags.some((f) => f.word === 'demonstrated'),
+    'High-distance substitution (proved -> demonstrated) is flagged'
+  );
+  assert(
+    !alteredWords.includes('05') && !alteredWords.includes('v2'),
+    'Unchanged numbers/formulas (0.5, v2) are not flagged'
+  );
+
+  const formattingOnly = verifyAndFlag(
+    [
+      { text: '1. Force equals mass times acceleration', uncertainWords: [] },
+      { text: '2. Momentum is conserved', uncertainWords: [] },
+    ],
+    '## Notes\n\n- Force equals mass times acceleration \\(\\vec{F}\\)\n- Momentum is conserved'
+  );
+  assert(
+    formattingOnly.flags.filter((f) => f.reason === 'model_altered').every((f) => f.word === 'notes'),
+    `List renumbering and LaTeX commands are not flagged as changes -> ${JSON.stringify(formattingOnly.flags.map((f) => f.word))}`
+  );
+
+  const spellingOnly = verifyAndFlag(
+    [{ text: 'The enviroment affects the experment', uncertainWords: [] }],
+    'The environment affects the experiment'
+  );
+  assert(
+    spellingOnly.flags.filter((f) => f.reason === 'model_altered').length === 0,
+    'One-character spelling fixes are still not flagged'
+  );
+
   console.log(`\n======================================================`);
   console.log(`Pipeline Unit Test Results: ${passed} passed, ${failed} failed.`);
   console.log(`======================================================\n`);

@@ -11,8 +11,45 @@ import {
   type NoteFlag,
 } from '../src/lib/pipeline/verify';
 import { createGeminiClient, type GeminiClient } from '../src/lib/pipeline/gemini';
-import { createJobCallPacer } from '../src/lib/pipeline/orchestrator';
+import {
+  createJobCallPacer,
+  executeWithRetryAndFallback,
+} from '../src/lib/pipeline/orchestrator';
 import { getEnv } from '../src/lib/env';
+import { loadEnvConfig } from '@next/env';
+
+/**
+ * Loads .env / .env.local (same precedence as `next dev`) when GEMINI_API_KEY is
+ * not already exported, so `npx tsx scripts/eval-extract.ts ./eval-data --mode both`
+ * works out of the box. Existing process.env values are never overridden.
+ */
+export function ensureEvalEnvLoaded(projectDir: string = process.cwd()): void {
+  if (process.env.GEMINI_API_KEY) return;
+  loadEnvConfig(projectDir, true, { info: () => {}, error: console.error });
+}
+
+/**
+ * Runs one Gemini stage with the same retry/backoff + one-time fallback model policy
+ * as the production pipeline, so transient 429/503 responses don't drop samples.
+ */
+function withEvalRetry<T>(
+  label: string,
+  fallbackModel: string,
+  run: (model?: string) => Promise<T>
+): Promise<T> {
+  return executeWithRetryAndFallback(
+    (modelOverride) => run(modelOverride),
+    45000,
+    label,
+    fallbackModel,
+    (nextAttempt, _delayMs, reason) => {
+      console.log(`    ↻ ${label} attempt ${nextAttempt}: ${reason}`);
+    },
+    (model) => {
+      console.log(`    ↻ ${label}: trying fallback model ${model}`);
+    }
+  );
+}
 
 type EvalMode = 'separate' | 'combined' | 'both';
 
@@ -227,6 +264,7 @@ function summarizeMode(mode: 'separate' | 'combined', rows: ModePhotoMetrics[]) 
 }
 
 async function runEvaluation() {
+  ensureEvalEnvLoaded();
   const { targetDir, mode } = parseCliArgs(process.argv.slice(2));
 
   console.log('\n=================================================================');
@@ -307,21 +345,36 @@ async function runEvaluation() {
         let finalMarkdown = '';
 
         if (activeMode === 'separate') {
-          const extraction = await extractText(preprocessed.buffer, 'image/jpeg', {
-            client: metered.client,
-            model: env.geminiVisionModel,
-          });
-          const cleaned = await cleanAndStructure(extraction.lines, {
-            client: metered.client,
-            model: env.geminiVisionModel,
-          });
+          const extraction = await withEvalRetry(
+            `${pair.imageFileName} extract`,
+            env.geminiFallbackModel,
+            (model) =>
+              extractText(preprocessed.buffer, 'image/jpeg', {
+                client: metered.client,
+                model: model ?? env.geminiVisionModel,
+              })
+          );
+          const cleaned = await withEvalRetry(
+            `${pair.imageFileName} clean`,
+            env.geminiFallbackModel,
+            (model) =>
+              cleanAndStructure(extraction.lines, {
+                client: metered.client,
+                model: model ?? env.geminiVisionModel,
+              })
+          );
           rawLines = extraction.lines;
           finalMarkdown = cleaned.markdown;
         } else {
-          const combined = await extractAndCleanPage(preprocessed.buffer, 'image/jpeg', {
-            client: metered.client,
-            model: env.geminiVisionModel,
-          });
+          const combined = await withEvalRetry(
+            `${pair.imageFileName} combined`,
+            env.geminiFallbackModel,
+            (model) =>
+              extractAndCleanPage(preprocessed.buffer, 'image/jpeg', {
+                client: metered.client,
+                model: model ?? env.geminiVisionModel,
+              })
+          );
           rawLines = combined.raw_lines;
           finalMarkdown = combined.cleaned_markdown;
         }

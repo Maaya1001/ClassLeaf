@@ -65,6 +65,19 @@ export default async function NoteReviewPage({ params }: ReviewPageProps) {
 
   const flagsList = (Array.isArray(note.flags) ? note.flags : []) as unknown as FlagItem[];
 
+  // Pages that could not be transcribed in the most recent processing job
+  const { data: latestJob } = await supabase
+    .from('jobs')
+    .select('failed_pages')
+    .eq('note_id', note.id)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const failedPages = (Array.isArray(latestJob?.failed_pages) ? latestJob.failed_pages : [])
+    .filter((p): p is number => typeof p === 'number')
+    .sort((a, b) => a - b);
+
   return (
     <div className="min-h-screen bg-[var(--canvas)] text-[var(--text-primary)] flex flex-col justify-between">
       {/* Top Header */}
@@ -157,6 +170,19 @@ export default async function NoteReviewPage({ params }: ReviewPageProps) {
             ← Back to notebook
           </Link>
         </div>
+
+        {/* Partial transcription notice */}
+        {failedPages.length > 0 && (
+          <p
+            role="status"
+            className="text-[13px] text-[var(--status-flagged-text)] bg-[var(--status-flagged-bg)] border border-[var(--status-flagged-border)] rounded-xl px-4 py-2.5"
+          >
+            {failedPages.length === 1
+              ? `Page ${failedPages[0]} couldn't be read and was skipped.`
+              : `Pages ${failedPages.slice(0, -1).join(', ')} and ${failedPages[failedPages.length - 1]} couldn't be read and were skipped.`}{' '}
+            The other pages are in this draft.
+          </p>
+        )}
 
         {/* Note Metadata Banner */}
         <div className="bg-[var(--surface)] border border-[var(--border-rule)] rounded-2xl p-6 shadow-xs flex flex-col gap-4">

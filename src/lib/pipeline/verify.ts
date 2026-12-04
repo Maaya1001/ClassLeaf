@@ -50,6 +50,21 @@ function cleanWordToken(token: string): string {
   return token.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
 }
 
+function hasDigit(token: string): boolean {
+  return /\d/.test(token);
+}
+
+/**
+ * Finds the first occurrence of a normalized token in the markdown, preferring a
+ * whole-word match. Returns -1 if the token does not appear (e.g. a dropped number).
+ */
+function findTokenPosition(markdown: string, lowerMarkdown: string, token: string): number {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const wholeWord = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i').exec(markdown);
+  if (wholeWord) return wholeWord.index;
+  return lowerMarkdown.indexOf(token);
+}
+
 /**
  * Stage 5: Verify and Flag
  * 
@@ -136,65 +151,95 @@ export function verifyAndFlag(
     }
   }
 
-  // 3. Compare extracted words with cleaned markdown words to detect significant alteration
-  // Tokenize original extracted lines
-  const rawOriginalWords = extractedLines
-    .flatMap((l) => l.text.split(/\s+/))
-    .map(cleanWordToken)
-    .filter((w) => w.length > 2);
+  // 3. Compare extracted words with cleaned markdown words to detect silent changes.
+  // LaTeX command names (\frac, \alpha, ...) are formatting the cleanup step is allowed
+  // to add, so they are removed before tokenizing the markdown.
+  // List markers ("1.", "2)", "-") are also stripped on both sides so converting
+  // between bullet and numbered lists is not reported as a changed number.
+  const listMarker = /^\s*(?:[-*+]|\d+[.)])\s+/gm;
+  const markdownForComparison = cleanedMarkdown
+    .replace(/\\[a-zA-Z]+/g, ' ')
+    .replace(listMarker, '');
 
-  const rawCleanedWords = cleanedMarkdown
+  const originalTokens = extractedLines
+    .flatMap((l) => l.text.replace(listMarker, '').split(/\s+/))
+    .map(cleanWordToken)
+    .filter((w) => w.length > 0);
+  const cleanedTokens = markdownForComparison
     .split(/\s+/)
     .map(cleanWordToken)
-    .filter((w) => w.length > 2);
+    .filter((w) => w.length > 0);
 
-  // If the clean step substituted or drastically altered words (Levenshtein > 2 on non-short words)
-  const originalWordSet = new Set(rawOriginalWords);
+  const originalWordSet = new Set(originalTokens.filter((w) => w.length > 2 && !hasDigit(w)));
+  const originalNumericSet = new Set(originalTokens.filter(hasDigit));
+  const cleanedTokenSet = new Set(cleanedTokens);
+  const lowerMarkdown = cleanedMarkdown.toLowerCase();
 
-  for (const cleanWord of rawCleanedWords) {
-    // If word exists in original, it wasn't altered
-    if (originalWordSet.has(cleanWord)) continue;
+  const pushAlteredFlag = (word: string, originalWord: string | undefined) => {
+    const wordPos = findTokenPosition(cleanedMarkdown, lowerMarkdown, word);
+    const flagKey = `altered:${word}:${originalWord ?? ''}:${wordPos}`;
+    if (seenFlagKeys.has(flagKey)) return;
+    seenFlagKeys.add(flagKey);
+    flags.push({
+      word,
+      ...(originalWord !== undefined ? { originalWord } : {}),
+      reason: 'model_altered',
+      position: {
+        charIndex: wordPos,
+        ...(wordPos >= 0
+          ? { lineIndex: cleanedMarkdown.substring(0, wordPos).split('\n').length - 1 }
+          : {}),
+      },
+    });
+  };
 
-    // Check if it's a minor spelling correction (Levenshtein distance <= 1)
-    let isMinorCorrection = false;
+  // 3a. Words: anything beyond a one-character spelling fix is flagged, including
+  // complete substitutions (edit distance > 4) with no close original word.
+  const seenCleanWords = new Set<string>();
+  for (const cleanWord of cleanedTokens) {
+    if (cleanWord.length <= 2 || hasDigit(cleanWord)) continue;
+    if (originalWordSet.has(cleanWord) || seenCleanWords.has(cleanWord)) continue;
+    seenCleanWords.add(cleanWord);
+
     let closestOriginal = '';
-    let minDistance = 999;
-
+    let minDistance = Infinity;
     for (const orig of originalWordSet) {
-      // Fast length filter
-      if (Math.abs(orig.length - cleanWord.length) > 2) continue;
-
+      // Distance is at least the length difference; skip candidates that can't beat the best.
+      if (Math.abs(orig.length - cleanWord.length) >= minDistance) continue;
       const dist = levenshteinDistance(cleanWord, orig);
       if (dist < minDistance) {
         minDistance = dist;
         closestOriginal = orig;
-      }
-      if (dist <= 1) {
-        isMinorCorrection = true;
-        break;
+        if (dist <= 1) break;
       }
     }
 
-    // If it was modified beyond a single-char typo (e.g. word substitution)
-    if (!isMinorCorrection && minDistance >= 2 && minDistance <= 4 && closestOriginal) {
-      // Find its position in the markdown
-      const wordPos = cleanedMarkdown.toLowerCase().indexOf(cleanWord);
-      if (wordPos !== -1) {
-        const flagKey = `${cleanWord}-${wordPos}`;
-        if (!seenFlagKeys.has(flagKey)) {
-          seenFlagKeys.add(flagKey);
-          flags.push({
-            word: cleanWord,
-            originalWord: closestOriginal,
-            reason: 'model_altered',
-            position: {
-              charIndex: wordPos,
-              lineIndex: cleanedMarkdown.substring(0, wordPos).split('\n').length - 1,
-            },
-          });
-        }
+    if (minDistance <= 1) continue; // minor spelling correction
+
+    // Distance 2-4: likely an edit of a specific word. Greater: a different word entirely.
+    pushAlteredFlag(cleanWord, minDistance <= 4 ? closestOriginal : undefined);
+  }
+
+  // 3b. Numbers / formulas: any numeric token introduced or changed by cleanup.
+  for (const cleanNum of new Set(cleanedTokens.filter(hasDigit))) {
+    if (originalNumericSet.has(cleanNum)) continue;
+    let closestOriginal: string | undefined;
+    let minDistance = Infinity;
+    for (const orig of originalNumericSet) {
+      const dist = levenshteinDistance(cleanNum, orig);
+      if (dist < minDistance) {
+        minDistance = dist;
+        closestOriginal = orig;
       }
     }
+    pushAlteredFlag(cleanNum, closestOriginal);
+  }
+
+  // 3c. Numbers / formulas from the handwriting that are missing from the cleaned text
+  // (dropped or rounded). These have no position in the markdown (charIndex -1).
+  for (const origNum of originalNumericSet) {
+    if (cleanedTokenSet.has(origNum)) continue;
+    pushAlteredFlag(origNum, origNum);
   }
 
   return {

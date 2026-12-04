@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "npx tsx scripts/test-validations.ts && npx tsx scripts/test-pipeline.ts"
+    "test": "npx tsx scripts/test-validations.ts && npx tsx scripts/test-pipeline.ts && npx tsx scripts/test-reliability.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

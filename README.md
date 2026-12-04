@@ -33,15 +33,23 @@ ClassLeaf turns handwritten lecture notes into clean, shareable web notebooks. N
    GEMINI_FALLBACK_MODEL=gemini-3.8-flash
    GEMINI_MIN_INTERVAL_MS=6500
    PIPELINE_MODE=separate
+
+   # Rolling 24-hour upload page caps (server-only)
+   MAX_PAGES_PER_USER_PER_DAY=60
+   GLOBAL_DAILY_PAGE_CAP=200
    ```
    *(Aliases `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_KEY` are also automatically recognized).*
+
+   `GEMINI_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SERVICE_KEY`) are **required**: the server validates them at startup (`src/instrumentation.ts`) and refuses to start if they are missing, logging only the missing variable names. `next build` skips this check, so builds work without runtime secrets.
 
 4. **Run the Database Migration in Supabase:**
    In your [Supabase Dashboard](https://supabase.com/dashboard) -> **SQL Editor**, open and execute the contents of:
    ```
    supabase/migrations/20261115000000_phase1_foundation.up.sql
+   supabase/migrations/20261115010000_phase2_upload.up.sql
+   supabase/migrations/20261204000000_phase3_pipeline_reliability.up.sql
    ```
-   *(To roll back any changes, run `20261115000000_phase1_foundation.down.sql`).*
+   *(To roll back, run the matching `.down.sql` files in reverse order).*
 
 5. **Start the development server:**
    ```bash
@@ -72,6 +80,8 @@ Run the following checks directly in the Supabase SQL Editor or via authenticate
 - [ ] **Notes Public Read:** Public/unauthenticated readers can only select notes where `status = 'published'`.
 - [ ] **Images Storage Folder Isolation:** Authenticated users can only upload and delete files under `note-images/<auth.uid>/*`. Access to other user folders is rejected by storage RLS.
 - [ ] **Jobs Owner Only:** Only the notebook owner can view and mutate jobs belonging to their notebooks.
+- [ ] **Job Pages Owner Only:** Only the owner of the job's notebook can view and mutate `job_pages` rows.
+- [ ] **Service-Role-Only Functions:** `claim_gemini_slot` and `count_pages_uploaded_since` cannot be executed by `anon` or `authenticated` users; `gemini_rate_limiter` is not readable by them.
 
 ---
 

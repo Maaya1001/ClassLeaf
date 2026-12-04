@@ -1,14 +1,21 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { verifyCsrfOrigin } from '@/lib/security';
-import { runPipelineJob } from '@/lib/pipeline/orchestrator';
+import {
+  runPipelineJob,
+  PROCESS_TIME_BUDGET_MS,
+  STALE_LOCK_MS,
+} from '@/lib/pipeline/orchestrator';
 
-export const maxDuration = 180; // Allow sufficient time for async pipeline execution across multi-page batches
+// Each invocation processes as many pages as fit in PROCESS_TIME_BUDGET_MS (155s),
+// then exits cleanly; the client re-triggers to resume remaining pages.
+export const maxDuration = 180;
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const requestStartedAt = Date.now();
   console.log('\n[DEBUG:PROCESS] === POST /api/jobs/[id]/process called ===');
   if (!verifyCsrfOrigin(request)) {
     console.warn('[DEBUG:PROCESS] CSRF check failed');
@@ -72,7 +79,13 @@ export async function POST(
       });
     }
 
-    if (job.status === 'processing') {
+    // A run that crashed or was killed leaves the job 'processing' with no further
+    // updates; after STALE_LOCK_MS (longer than maxDuration) it may be resumed safely.
+    const lastUpdateMs = Date.parse(job.updated_at);
+    const isStaleLock =
+      Number.isFinite(lastUpdateMs) && Date.now() - lastUpdateMs > STALE_LOCK_MS;
+
+    if (job.status === 'processing' && !isStaleLock) {
       console.log(`[DEBUG:PROCESS] Idempotent exit: Job ${jobId} is currently being processed.`);
       return NextResponse.json({
         message: 'Job is currently being processed',
@@ -88,13 +101,18 @@ export async function POST(
       jobId,
       noteId: job.note_id,
       supabase,
+      startedAtMs: requestStartedAt,
+      timeBudgetMs: PROCESS_TIME_BUDGET_MS,
     });
 
     console.log(`[DEBUG:PROCESS] AI Pipeline execution result:`, {
       success: result.success,
+      status: result.status,
       jobId: result.jobId,
       error: result.error,
       flagsCount: result.flagsCount,
+      pagesDone: result.pagesDone,
+      pagesTotal: result.pagesTotal,
     });
 
     if (!result.success) {
@@ -110,12 +128,27 @@ export async function POST(
       );
     }
 
+    if (result.status === 'resumable' || result.status === 'in_progress') {
+      return NextResponse.json({
+        message:
+          result.status === 'resumable'
+            ? 'Processing paused to stay within the time limit; call again to resume'
+            : 'Job is currently being processed',
+        status: result.status === 'resumable' ? 'resumable' : 'processing',
+        jobId: result.jobId,
+        noteId: result.noteId,
+        pagesDone: result.pagesDone,
+        pagesTotal: result.pagesTotal,
+      });
+    }
+
     return NextResponse.json({
       message: 'Processing complete',
       status: 'draft_ready',
       jobId: result.jobId,
       noteId: result.noteId,
       flagsCount: result.flagsCount,
+      failedPages: result.failedPages ?? [],
     });
   } catch (error) {
     console.error('[DEBUG:PROCESS] Unexpected route exception:', error);

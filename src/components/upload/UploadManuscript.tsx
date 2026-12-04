@@ -143,6 +143,68 @@ export function UploadManuscript({
     };
   }, [images]);
 
+  // Stops the processing re-trigger loop when the component unmounts
+  const processingLoopActiveRef = useRef(true);
+  useEffect(() => {
+    processingLoopActiveRef.current = true;
+    return () => {
+      processingLoopActiveRef.current = false;
+    };
+  }, []);
+
+  /**
+   * Calls POST /api/jobs/[id]/process until the job finishes. The server processes
+   * as many pages as fit in one request's time budget and answers 'resumable' when
+   * pages remain, so we call again right away. If another run owns the job
+   * ('processing') or the request fails at the network/server level, we pause and
+   * retry; the server only resumes a 'processing' job once its lock is stale.
+   */
+  const runProcessingLoop = async (targetJobId: string, targetNoteId: string) => {
+    const MAX_TRIGGERS = 20;
+    const PAUSE_MS = 15000;
+    const pause = () => new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+
+    for (let triggerCount = 1; triggerCount <= MAX_TRIGGERS; triggerCount++) {
+      if (!processingLoopActiveRef.current) return;
+      console.log(`[CLIENT-DEBUG] Triggering POST /api/jobs/${targetJobId}/process (run ${triggerCount})...`);
+      try {
+        const res = await fetch(`/api/jobs/${targetJobId}/process`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        const data = await res.json().catch(() => ({}));
+        console.log(`[CLIENT-DEBUG] /api/jobs/${targetJobId}/process returned:`, res.status, data);
+
+        if (res.status >= 500) {
+          await pause();
+          continue;
+        }
+
+        if (!res.ok || data.status === 'failed') {
+          console.warn('[CLIENT-DEBUG] Pipeline reported failure:', data.error);
+          setJobData({
+            id: targetJobId,
+            status: 'failed',
+            stage: data.stage || 'failed',
+            error: data.error || 'Transcription failed. Please try again.',
+            technicalError: data.technicalError,
+            noteId: targetNoteId,
+          });
+          return;
+        }
+
+        if (data.status === 'draft_ready') return;
+        if (data.status === 'resumable') continue;
+
+        // 'processing': another run is working on this job; check back shortly
+        await pause();
+      } catch (err) {
+        console.error('[CLIENT-DEBUG] Job process trigger network warning:', err);
+        await pause();
+      }
+    }
+  };
+
   // Submit and initiate job
   const handleUploadSubmit = async () => {
     if (!title.trim()) {
@@ -187,28 +249,8 @@ export function UploadManuscript({
         setJobId(newJobId);
         setNoteId(newNoteId);
 
-        // Trigger processing
-        console.log(`[CLIENT-DEBUG] Triggering POST /api/jobs/${newJobId}/process...`);
-        fetch(`/api/jobs/${newJobId}/process`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-        })
-          .then(async (res) => {
-            const data = await res.json().catch(() => ({}));
-            console.log(`[CLIENT-DEBUG] /api/jobs/${newJobId}/process returned:`, res.status, data);
-            if (!res.ok || data.status === 'failed') {
-              console.warn('[CLIENT-DEBUG] Pipeline reported failure:', data.error);
-              setJobData({
-                id: newJobId,
-                status: 'failed',
-                stage: data.stage || 'failed',
-                error: data.error || 'Transcription failed. Please try again.',
-                technicalError: data.technicalError,
-                noteId: newNoteId,
-              });
-            }
-          })
-          .catch((err) => console.error('[CLIENT-DEBUG] Job process trigger network warning:', err));
+        // Trigger processing (re-triggers automatically until the job finishes)
+        void runProcessingLoop(newJobId, newNoteId);
       } catch (err: unknown) {
         console.error('[CLIENT-DEBUG] Upload exception:', err);
         setClientError('A network error occurred while uploading. Please try again.');
