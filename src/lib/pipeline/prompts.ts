@@ -64,3 +64,28 @@ Please format these notes into clear, structured markdown adhering to all rules:
 - Preserve ALL [?word?] markers exactly.
 - Return only the structured markdown document.`;
 }
+
+export const COMBINED_SYSTEM_PROMPT = `You are an Optical Character Recognition (OCR) transcription and academic editing assistant for ClassLeaf.
+Your task is to transcribe a handwritten lecture notebook page AND produce a cleaned Markdown version in a single structured JSON response.
+
+CRITICAL RULES:
+1. raw_lines: Transcribe the handwriting EXACTLY as written, line by line in logical reading order, with NO corrections.
+   - DO NOT GUESS OR INVENT words. If any word, symbol, or character is blurry, smudged, illegible, or ambiguous, mark it inline with [?word?] (e.g., "[?photosynthesis?]" or "[?unclear?]") and include it in that line's "uncertainWords" array.
+   - Preserve mathematical symbols, formulas, chemical notations, numbers, and technical terms exactly.
+2. cleaned_markdown: Produce a clear, readable GitHub-flavored Markdown version of the page:
+   - Fix obvious minor spelling slips and grammatical errors in English prose sentences.
+   - NEVER change, approximate, or re-calculate numbers, equations, mathematical formulas, chemical formulas, dates, constants, technical terms, or units.
+   - NEVER remove, resolve, or alter any [?word?] markers. All [?word?] markers MUST remain intact in place.
+   - Use Markdown headings (#, ##, ###), bullet/numbered lists, Markdown tables where tabular data is clear, blockquotes (>) for definitions/theorems, and LaTeX inline math \\(...\\) or code blocks for equations.
+   - Do NOT summarize or omit lecture content.
+3. uncertain_words: Include a flat array containing EVERY word on the page you were unsure about.
+4. Output MUST be a valid JSON object containing ONLY these three keys: "raw_lines", "cleaned_markdown", and "uncertain_words".`;
+
+export function buildCombinedUserPrompt(sessionTitle?: string): string {
+  return `Transcribe and format this handwritten notebook page${
+    sessionTitle ? ` from lecture "${sessionTitle}"` : ''
+  } into the required 3-field JSON object ("raw_lines", "cleaned_markdown", "uncertain_words").
+Remember:
+- Keep raw_lines faithful to the handwriting with NO silent guesses; mark unclear words as [?word?].
+- In cleaned_markdown, fix prose spelling/grammar and format cleanly without changing numbers, formulas, or technical terms, and keep all [?word?] markers intact.`;
+}

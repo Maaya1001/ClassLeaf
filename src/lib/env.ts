@@ -15,10 +15,27 @@ export const envSchema = z.object({
   SUPABASE_SERVICE_KEY: z.string().min(1).optional(),
   SUPABASE_JWT_SECRET: z.string().optional(),
 
-  // Groq configuration (server-only)
+  // Groq configuration (server-only, legacy unused fallback)
   GROQ_API_KEY: z.string().min(1).optional(),
   GROQ_VISION_MODEL: z.string().default('qwen/qwen3.8-27b'),
   GROQ_TEXT_MODEL: z.string().default('qwen/qwen3.8-27b'),
+
+  // Gemini configuration (server-only)
+  GEMINI_API_KEY: z.string().min(1).optional(),
+  GEMINI_VISION_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_FALLBACK_MODEL: z.string().default('gemini-3.8-flash'),
+  GEMINI_MIN_INTERVAL_MS: z.preprocess(
+    (val) => (val === '' || val === undefined || val === null ? undefined : Number(val)),
+    z
+      .number()
+      .int('GEMINI_MIN_INTERVAL_MS must be an integer')
+      .min(0, 'GEMINI_MIN_INTERVAL_MS must be >= 0')
+      .default(6500)
+  ),
+  PIPELINE_MODE: z.preprocess(
+    (val) => (val === '' || val === undefined || val === null ? undefined : val),
+    z.enum(['separate', 'combined']).default('separate')
+  ),
 
   NEXT_PUBLIC_SITE_URL: z.string().url().default('http://localhost:3000'),
 });
@@ -33,6 +50,11 @@ export function getEnv(): {
   groqApiKey?: string;
   groqVisionModel: string;
   groqTextModel: string;
+  geminiApiKey?: string;
+  geminiVisionModel: string;
+  geminiFallbackModel: string;
+  geminiMinIntervalMs: number;
+  pipelineMode: 'separate' | 'combined';
   siteUrl: string;
 } {
   const sanitize = (val?: string) => val?.trim().replace(/^['"]|['"]$/g, '');
@@ -58,6 +80,23 @@ export function getEnv(): {
     getVar('GROQ_VISION_MODEL') || 'qwen/qwen3.8-27b';
   const groqTextModel =
     getVar('GROQ_TEXT_MODEL') || 'qwen/qwen3.8-27b';
+  const geminiApiKey = getVar('GEMINI_API_KEY');
+  const geminiVisionModel =
+    getVar('GEMINI_VISION_MODEL') || 'gemini-3.5-flash-lite';
+  const geminiFallbackModel =
+    getVar('GEMINI_FALLBACK_MODEL') || 'gemini-3.8-flash';
+  const rawMinInterval = getVar('GEMINI_MIN_INTERVAL_MS');
+  const parsedMinInterval =
+    rawMinInterval !== undefined && rawMinInterval !== ''
+      ? Number(rawMinInterval)
+      : NaN;
+  const geminiMinIntervalMs =
+    Number.isFinite(parsedMinInterval) && parsedMinInterval >= 0
+      ? Math.floor(parsedMinInterval)
+      : 6500;
+  const rawPipelineMode = getVar('PIPELINE_MODE');
+  const pipelineMode: 'separate' | 'combined' =
+    rawPipelineMode === 'combined' ? 'combined' : 'separate';
   const siteUrl =
     getVar('NEXT_PUBLIC_SITE_URL') || 'http://localhost:3000';
 
@@ -69,6 +108,11 @@ export function getEnv(): {
     groqApiKey,
     groqVisionModel,
     groqTextModel,
+    geminiApiKey,
+    geminiVisionModel,
+    geminiFallbackModel,
+    geminiMinIntervalMs,
+    pipelineMode,
     siteUrl,
   };
 }

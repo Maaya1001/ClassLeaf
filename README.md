@@ -21,11 +21,18 @@ ClassLeaf turns handwritten lecture notes into clean, shareable web notebooks. N
    ```bash
    cp .env.example .env.local
    ```
-   Fill in your Supabase credentials:
+   Fill in your Supabase credentials and server-only Gemini AI variables:
    ```env
    NEXT_PUBLIC_SUPABASE_URL=https://<your-project-id>.supabase.co
    NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
    SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
+
+   # Gemini AI Pipeline (server-only, never prefix with NEXT_PUBLIC_)
+   GEMINI_API_KEY=<your-gemini-api-key>
+   GEMINI_VISION_MODEL=gemini-3.5-flash-lite
+   GEMINI_FALLBACK_MODEL=gemini-3.8-flash
+   GEMINI_MIN_INTERVAL_MS=6500
+   PIPELINE_MODE=separate
    ```
    *(Aliases `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_KEY` are also automatically recognized).*
 

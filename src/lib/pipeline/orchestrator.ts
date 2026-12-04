@@ -1,9 +1,11 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json } from '@/lib/supabase/types';
+import { getEnv } from '@/lib/env';
 import { preprocessImage } from '@/lib/pipeline/preprocess';
 import { assessImageQuality } from '@/lib/pipeline/qualityGate';
 import { extractText, ExtractedLine } from '@/lib/pipeline/extract';
 import { cleanAndStructure } from '@/lib/pipeline/clean';
+import { extractAndCleanPage } from '@/lib/pipeline/combined';
 import { verifyAndFlag } from '@/lib/pipeline/verify';
 
 export interface PipelineJobParams {
@@ -53,13 +55,13 @@ export async function withTimeout<T>(
 }
 
 /**
- * Helper to extract exact rate limit delay requested by Groq (in milliseconds)
+ * Helper to extract exact rate limit delay requested by the AI provider (in milliseconds)
  */
 export function extractRateLimitDelayMs(errorText: string): number | null {
   if (!errorText) return null;
 
-  // Match "Please try again in 12.3675s" or similar
-  const secMatch = errorText.match(/try again in ([\d\.]+)s/i);
+  // Match "Please try again in 12.3675s" or "Please retry in 12.3s"
+  const secMatch = errorText.match(/(?:try again|retry) in ([\d\.]+)s/i);
   if (secMatch && secMatch[1]) {
     const seconds = parseFloat(secMatch[1]);
     if (!isNaN(seconds)) {
@@ -77,16 +79,17 @@ export function extractRateLimitDelayMs(errorText: string): number | null {
   }
 
   // Check Retry-After: XXs header
-  const retryAfterMatch = errorText.match(/retry-after:\s*(\d+)/i);
+  const retryAfterMatch = errorText.match(/retry-after:\s*([\d\.]+)/i);
   if (retryAfterMatch && retryAfterMatch[1]) {
-    const seconds = parseInt(retryAfterMatch[1], 10);
+    const seconds = parseFloat(retryAfterMatch[1]);
     if (!isNaN(seconds)) {
       return Math.ceil((seconds + 1.5) * 1000);
     }
   }
 
   // Fallback for general rate limit errors without explicit time
-  if (errorText.toLowerCase().includes('rate limit')) {
+  const lower = errorText.toLowerCase();
+  if (lower.includes('rate limit') || lower.includes('resource_exhausted')) {
     return 14000;
   }
 
@@ -94,7 +97,58 @@ export function extractRateLimitDelayMs(errorText: string): number | null {
 }
 
 /**
- * Retry helper with smart rate-limit detection and exponential backoff for Groq LLM API calls
+ * Extracts HTTP status code from an error object or message (e.g. "(HTTP 404)").
+ */
+export function extractHttpStatus(err: unknown): number | undefined {
+  if (typeof err === 'object' && err !== null) {
+    const record = err as Record<string, unknown>;
+    if (typeof record.status === 'number') return record.status;
+    if (typeof record.statusCode === 'number') return record.statusCode;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  const match = msg.match(/\bHTTP\s+(\d{3})\b/i);
+  if (match?.[1]) {
+    return parseInt(match[1], 10);
+  }
+  return undefined;
+}
+
+function isPermanentError(err: unknown): boolean {
+  const status = extractHttpStatus(err);
+  if (status === 400 || status === 401 || status === 403 || status === 404) {
+    return true;
+  }
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return msg.includes('invalid api key') || msg.includes('not configured on the server');
+}
+
+function shouldTryFallbackModel(err: unknown): boolean {
+  const status = extractHttpStatus(err);
+  if (status === 400 || status === 401 || status === 403) {
+    return false;
+  }
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  if (msg.includes('invalid api key') || msg.includes('not configured on the server')) {
+    return false;
+  }
+  return true;
+}
+
+function formatFallbackLogMessage(
+  prefix: string,
+  model: string,
+  primaryError: unknown
+): string {
+  const status = extractHttpStatus(primaryError);
+  if (status === 404) {
+    return `${prefix}: primary model unavailable (HTTP 404), trying fallback model (${model}) once...`;
+  }
+  return `${prefix}: primary model retries exhausted, trying fallback model (${model}) once...`;
+}
+
+/**
+ * Retry helper with smart rate-limit detection, fail-fast on permanent errors,
+ * and exponential backoff for AI API calls
  */
 export async function retryWithBackoff<T>(
   fn: (attempt: number) => Promise<T>,
@@ -109,6 +163,20 @@ export async function retryWithBackoff<T>(
       return await fn(attempt);
     } catch (err) {
       lastError = err;
+      if (isPermanentError(err)) {
+        const status = extractHttpStatus(err);
+        if (status === 401 || status === 403) {
+          console.error(
+            `[DEBUG:PIPELINE] Server configuration/authentication error (HTTP ${status}): aborting retries.`
+          );
+        } else {
+          console.warn(
+            `[DEBUG:PIPELINE] Non-retryable client error (${status ? `HTTP ${status}` : 'permanent'}): stopping retries.`
+          );
+        }
+        throw err;
+      }
+
       if (attempt <= maxRetries) {
         const errText = err instanceof Error ? err.message : String(err);
         const rateLimitDelay = extractRateLimitDelayMs(errText);
@@ -135,6 +203,93 @@ export async function retryWithBackoff<T>(
   }
 
   throw lastError;
+}
+
+/**
+ * Per-job rate pacer ensuring a minimum interval (ms) between the START of
+ * consecutive Gemini API calls (including retries, fallback, and cleanup).
+ */
+export function createJobCallPacer(
+  minIntervalMs: number,
+  waitFn: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  nowFn: () => number = () => Date.now()
+) {
+  let lastCallStartMs: number | null = null;
+
+  return {
+    async waitForSlot(): Promise<number> {
+      const now = nowFn();
+      let waitedMs = 0;
+
+      if (lastCallStartMs !== null && minIntervalMs > 0) {
+        const elapsed = now - lastCallStartMs;
+        if (elapsed < minIntervalMs) {
+          waitedMs = minIntervalMs - elapsed;
+          await waitFn(waitedMs);
+        }
+      }
+
+      lastCallStartMs = nowFn();
+      return waitedMs;
+    },
+  };
+}
+
+/**
+ * Executes a Gemini pipeline stage with retryWithBackoff; if retries are exhausted
+ * (or HTTP 404 is returned for the primary model), tries the exact same request ONCE
+ * on the configured fallback model. HTTP 400/401/403 do not retry and do not use fallback.
+ */
+export async function executeWithRetryAndFallback<T>(
+  runCall: (modelOverride?: string) => Promise<T>,
+  timeoutMs: number,
+  operationName: string,
+  fallbackModel?: string,
+  onRetry?: (nextAttempt: number, delayMs: number, reason: string) => Promise<void> | void,
+  onFallback?: (model: string, primaryError: unknown) => Promise<void> | void,
+  maxRetries: number = 3,
+  baseDelayMs: number = 2000,
+  beforeCall?: () => Promise<unknown>
+): Promise<T> {
+  const executeSingleAttempt = async (modelOverride?: string): Promise<T> => {
+    if (beforeCall) {
+      await beforeCall();
+    }
+    const label = modelOverride ? `${operationName} (fallback ${modelOverride})` : operationName;
+    return await withTimeout(runCall(modelOverride), timeoutMs, label);
+  };
+
+  try {
+    return await retryWithBackoff(
+      async () => executeSingleAttempt(),
+      maxRetries,
+      baseDelayMs,
+      onRetry
+    );
+  } catch (primaryErr) {
+    if (!fallbackModel || !shouldTryFallbackModel(primaryErr)) {
+      throw primaryErr;
+    }
+    const status = extractHttpStatus(primaryErr);
+    if (status === 404) {
+      console.warn(
+        `[DEBUG:PIPELINE] ${operationName} returned HTTP 404 on primary model. Switching straight to fallback model ${fallbackModel}...`
+      );
+    } else {
+      console.warn(
+        `[DEBUG:PIPELINE] ${operationName} exhausted retries. Trying once on fallback model ${fallbackModel}...`,
+        primaryErr
+      );
+    }
+    if (onFallback) {
+      try {
+        await onFallback(fallbackModel, primaryErr);
+      } catch {
+        // Non-blocking log callback
+      }
+    }
+    return await executeSingleAttempt(fallbackModel);
+  }
 }
 
 /**
@@ -314,97 +469,188 @@ export async function runPipelineJob({
       );
     }
 
-    // -------------------------------------------------------------------------
-    // STAGE 3: Extract Handwriting (Vision Model)
-    // -------------------------------------------------------------------------
-    console.log(`\n[DEBUG:PIPELINE] Starting Stage 3: Vision Extraction for ${preprocessedImages.length} pages...`);
-    await appendAndSyncLog(
-      'reading_handwriting',
-      `Reading handwriting across ${preprocessedImages.length} manuscript pages using vision model...`
-    );
-
     const allExtractedLines: ExtractedLine[] = [];
 
-    for (const page of preprocessedImages) {
-      const stageStart = Date.now();
+    const env = getEnv();
+    const fallbackModel = env.geminiFallbackModel;
+    const pipelineMode = env.pipelineMode;
+    const geminiPacer = createJobCallPacer(env.geminiMinIntervalMs);
+    const waitForGeminiSlot = () => geminiPacer.waitForSlot();
 
-      console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Calling vision model extractor...`);
+    let finalMarkdown = '';
+
+    if (pipelineMode === 'combined') {
+      // -----------------------------------------------------------------------
+      // COMBINED MODE: Stage 3 + Stage 4 in ONE Gemini call per page
+      // -----------------------------------------------------------------------
+      console.log(`\n[DEBUG:PIPELINE] Starting Combined Mode (Extract + Clean) for ${preprocessedImages.length} pages...`);
       await appendAndSyncLog(
         'reading_handwriting',
-        `Extracting handwriting lines from page ${page.pageNum}...`
+        `Reading and structuring ${preprocessedImages.length} manuscript pages (combined mode)...`
       );
 
-      const extractResult = await retryWithBackoff(
-        async () => {
-          return withTimeout(
-            extractText(page.buffer, 'image/jpeg'),
-            45000,
-            `Extraction for page ${page.pageNum}`
+      const pageMarkdowns: string[] = [];
+
+      for (const page of preprocessedImages) {
+        const stageStart = Date.now();
+        console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Calling combined Gemini extractor+cleaner...`);
+        await appendAndSyncLog(
+          'reading_handwriting',
+          `Transcribing and cleaning page ${page.pageNum}...`
+        );
+
+        const combinedResult = await executeWithRetryAndFallback(
+          (modelOverride) =>
+            extractAndCleanPage(page.buffer, 'image/jpeg', {
+              sessionTitle: note.title,
+              ...(modelOverride ? { model: modelOverride } : {}),
+            }),
+          45000,
+          `Combined extract+clean for page ${page.pageNum}`,
+          fallbackModel,
+          async (nextAttempt, _delayMs, reason) => {
+            console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Retry #${nextAttempt}: ${reason}`);
+            await appendAndSyncLog(
+              'reading_handwriting',
+              `Page ${page.pageNum} (attempt ${nextAttempt}): ${reason}`
+            );
+          },
+          async (model, primaryError) => {
+            await appendAndSyncLog(
+              'reading_handwriting',
+              formatFallbackLogMessage(`Page ${page.pageNum}`, model, primaryError)
+            );
+          },
+          3,
+          2000,
+          waitForGeminiSlot
+        );
+
+        allExtractedLines.push(...combinedResult.raw_lines);
+        if (combinedResult.cleaned_markdown) {
+          pageMarkdowns.push(combinedResult.cleaned_markdown);
+        }
+
+        const stageDuration = Date.now() - stageStart;
+        console.log(
+          `[DEBUG:PIPELINE] [Page ${page.pageNum}] Combined stage succeeded: ${combinedResult.raw_lines.length} raw lines, ${combinedResult.uncertain_words.length} uncertain words.`
+        );
+        await appendAndSyncLog(
+          'reading_handwriting',
+          `Page ${page.pageNum} extracted & cleaned (${combinedResult.raw_lines.length} lines).`,
+          stageDuration
+        );
+      }
+
+      finalMarkdown = pageMarkdowns.join('\n\n---\n\n');
+      await appendAndSyncLog(
+        'cleaning_text',
+        'Manuscript successfully structured into Markdown format.'
+      );
+    } else {
+      // -----------------------------------------------------------------------
+      // SEPARATE MODE (Default): Stage 3 per page -> Stage 4 combined cleanup
+      // -----------------------------------------------------------------------
+      console.log(`\n[DEBUG:PIPELINE] Starting Stage 3: Vision Extraction for ${preprocessedImages.length} pages...`);
+      await appendAndSyncLog(
+        'reading_handwriting',
+        `Reading handwriting across ${preprocessedImages.length} manuscript pages using vision model...`
+      );
+
+      for (const page of preprocessedImages) {
+        const stageStart = Date.now();
+
+        console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Calling vision model extractor...`);
+        await appendAndSyncLog(
+          'reading_handwriting',
+          `Extracting handwriting lines from page ${page.pageNum}...`
+        );
+
+        const extractResult = await executeWithRetryAndFallback(
+          (modelOverride) =>
+            extractText(
+              page.buffer,
+              'image/jpeg',
+              modelOverride ? { model: modelOverride } : undefined
+            ),
+          45000,
+          `Extraction for page ${page.pageNum}`,
+          fallbackModel,
+          async (nextAttempt, _delayMs, reason) => {
+            console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Retry #${nextAttempt}: ${reason}`);
+            await appendAndSyncLog(
+              'reading_handwriting',
+              `Page ${page.pageNum} (attempt ${nextAttempt}): ${reason}`
+            );
+          },
+          async (model, primaryError) => {
+            await appendAndSyncLog(
+              'reading_handwriting',
+              formatFallbackLogMessage(`Page ${page.pageNum}`, model, primaryError)
+            );
+          },
+          3,
+          2000,
+          waitForGeminiSlot
+        );
+
+        console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Extraction succeeded: ${extractResult.lines.length} lines transcribed.`);
+        allExtractedLines.push(...extractResult.lines);
+        const stageDuration = Date.now() - stageStart;
+
+        await appendAndSyncLog(
+          'reading_handwriting',
+          `Page ${page.pageNum} extracted: ${extractResult.lines.length} lines transcribed.`,
+          stageDuration
+        );
+      }
+
+      // -------------------------------------------------------------------------
+      // STAGE 4: Clean & Structure Markdown
+      // -------------------------------------------------------------------------
+      const cleanStart = Date.now();
+      console.log(`\n[DEBUG:PIPELINE] Starting Stage 4: Clean & Structure Markdown (${allExtractedLines.length} lines)...`);
+      await appendAndSyncLog(
+        'cleaning_text',
+        'Structuring handwritten manuscript into clean Markdown, formatting lists and equations...'
+      );
+
+      const cleanResult = await executeWithRetryAndFallback(
+        (modelOverride) =>
+          cleanAndStructure(allExtractedLines, {
+            sessionTitle: note.title,
+            ...(modelOverride ? { model: modelOverride } : {}),
+          }),
+        45000,
+        'Markdown cleanup',
+        fallbackModel,
+        async (nextAttempt, _delayMs, reason) => {
+          console.log(`[DEBUG:PIPELINE] [Clean Stage] Retry #${nextAttempt}: ${reason}`);
+          await appendAndSyncLog(
+            'cleaning_text',
+            `Markdown formatting (attempt ${nextAttempt}): ${reason}`
           );
         },
-        3, // up to 3 retries (sufficient to wait out rate limit replenishments)
-        2000,
-        async (nextAttempt, delayMs, reason) => {
-          console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Retry #${nextAttempt}: ${reason}`);
+        async (model, primaryError) => {
           await appendAndSyncLog(
-            'reading_handwriting',
-            `Page ${page.pageNum} (attempt ${nextAttempt}): ${reason}`
+            'cleaning_text',
+            formatFallbackLogMessage('Markdown formatting', model, primaryError)
           );
-        }
+        },
+        3,
+        2000,
+        waitForGeminiSlot
       );
 
-      console.log(`[DEBUG:PIPELINE] [Page ${page.pageNum}] Extraction succeeded: ${extractResult.lines.length} lines transcribed.`);
-      allExtractedLines.push(...extractResult.lines);
-      const stageDuration = Date.now() - stageStart;
-
+      finalMarkdown = cleanResult.markdown;
+      const cleanDuration = Date.now() - cleanStart;
+      console.log(`[DEBUG:PIPELINE] Clean stage succeeded in ${cleanDuration}ms. Output length: ${finalMarkdown.length} characters.`);
       await appendAndSyncLog(
-        'reading_handwriting',
-        `Page ${page.pageNum} extracted: ${extractResult.lines.length} lines transcribed.`,
-        stageDuration
+        'cleaning_text',
+        'Manuscript successfully structured into Markdown format.',
+        cleanDuration
       );
-
-      // Add a 1.2-second breather between pages to pace token consumption smoothly
-      if (page.pageNum < preprocessedImages.length) {
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-      }
     }
-
-    // -------------------------------------------------------------------------
-    // STAGE 4: Clean & Structure Markdown
-    // -------------------------------------------------------------------------
-    const cleanStart = Date.now();
-    console.log(`\n[DEBUG:PIPELINE] Starting Stage 4: Clean & Structure Markdown (${allExtractedLines.length} lines)...`);
-    await appendAndSyncLog(
-      'cleaning_text',
-      'Structuring handwritten manuscript into clean Markdown, formatting lists and equations...'
-    );
-
-    const cleanResult = await retryWithBackoff(
-      async () => {
-        return withTimeout(
-          cleanAndStructure(allExtractedLines, { sessionTitle: note.title }),
-          45000,
-          'Markdown cleanup'
-        );
-      },
-      3,
-      2000,
-      async (nextAttempt, delayMs, reason) => {
-        console.log(`[DEBUG:PIPELINE] [Clean Stage] Retry #${nextAttempt}: ${reason}`);
-        await appendAndSyncLog(
-          'cleaning_text',
-          `Markdown formatting (attempt ${nextAttempt}): ${reason}`
-        );
-      }
-    );
-
-    const cleanDuration = Date.now() - cleanStart;
-    console.log(`[DEBUG:PIPELINE] Clean stage succeeded in ${cleanDuration}ms. Output length: ${cleanResult.markdown.length} characters.`);
-    await appendAndSyncLog(
-      'cleaning_text',
-      'Manuscript successfully structured into Markdown format.',
-      cleanDuration
-    );
 
     // -------------------------------------------------------------------------
     // STAGE 5: Verify & Flag
@@ -416,7 +662,7 @@ export async function runPipelineJob({
       'Comparing extraction against cleaned text to flag uncertain words and model edits...'
     );
 
-    const verification = verifyAndFlag(allExtractedLines, cleanResult.markdown);
+    const verification = verifyAndFlag(allExtractedLines, finalMarkdown);
     const verifyDuration = Date.now() - verifyStart;
     console.log(`[DEBUG:PIPELINE] Verification complete in ${verifyDuration}ms. Flagged tokens: ${verification.flaggedCount}`);
 
@@ -474,11 +720,15 @@ export async function runPipelineJob({
 
     // Provide friendly error message to avoid exposing raw stack or keys
     let friendlyMessage = 'An unexpected error occurred while analyzing notes. Please try again.';
-    if (technicalError.toLowerCase().includes('timeout')) {
+    const lowerTech = technicalError.toLowerCase();
+    if (lowerTech.includes('timeout')) {
       friendlyMessage = 'The AI model took too long to respond. Please try again in a few moments.';
-    } else if (technicalError.toLowerCase().includes('rate limit')) {
+    } else if (lowerTech.includes('rate limit')) {
       friendlyMessage = 'Processing capacity is temporarily high. Please wait a moment before trying again.';
-    } else if (technicalError.toLowerCase().includes('invalid api key')) {
+    } else if (
+      lowerTech.includes('invalid api key') ||
+      lowerTech.includes('not configured on the server')
+    ) {
       friendlyMessage = 'AI transcription service configuration issue. Please contact support.';
     }
 
