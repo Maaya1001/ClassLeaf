@@ -1,43 +1,24 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { verifyCsrfOrigin } from '@/lib/security';
-import type { Json } from '@/lib/supabase/types';
+import {
+  runPipelineJob,
+  PROCESS_TIME_BUDGET_MS,
+  STALE_LOCK_MS,
+} from '@/lib/pipeline/orchestrator';
 
-export const maxDuration = 60; // Allow sufficient time for async pipeline execution
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const STUB_DRAFT_TEXT = `# Lecture Notes: Database Normalization & Integrity Constraints
-
-## 1. Functional Dependencies
-A functional dependency \(\alpha \rightarrow \beta\) between two sets of attributes indicates that the value of \(\alpha\) uniquely determines the value of \(\beta\).
-
-## 2. First Normal Form (1NF)
-A domain is atomic if elements of the domain are considered to be indivisible units. A relation schema \(R\) is in **1NF** if the domains of all attributes of \(R\) are atomic (no repeating groups).
-
-## 3. Second Normal Form (2NF)
-A relation schema is in **2NF** if it is in 1NF and every non-prime attribute is fully functionally dependent on the primary key (no partial key dependencies).
-
-## 4. Third Normal Form (3NF)
-A relation schema \(R\) is in **3NF** if whenever a functional dependency \(\alpha \rightarrow \beta\) holds, either:
-- \(\alpha \rightarrow \beta\) is trivial, or
-- \(\alpha\) is a superkey for \(R\), or
-- Each attribute in \(\beta - \alpha\) is contained in a candidate key.
-
-> [!NOTE]
-> *Phase 2 Simulated Pipeline: Manuscript successfully processed and structured into markdown notes.*
-`;
-
-const STUB_FLAGS: Json = [
-  { word: 'indivisible', confidence: 0.88, index: 14 },
-  { word: 'superkey', confidence: 0.91, index: 52 },
-];
+// Each invocation processes as many pages as fit in PROCESS_TIME_BUDGET_MS (155s),
+// then exits cleanly; the client re-triggers to resume remaining pages.
+export const maxDuration = 180;
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const requestStartedAt = Date.now();
+  console.log('\n[DEBUG:PROCESS] === POST /api/jobs/[id]/process called ===');
   if (!verifyCsrfOrigin(request)) {
+    console.warn('[DEBUG:PROCESS] CSRF check failed');
     return NextResponse.json(
       { error: 'Invalid origin or CSRF check failed' },
       { status: 403 }
@@ -46,14 +27,17 @@ export async function POST(
 
   try {
     const { id: jobId } = await params;
+    console.log(`[DEBUG:PROCESS] Processing requested for jobId: ${jobId}`);
     const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
     if (!user) {
+      console.warn('[DEBUG:PROCESS] Unauthorized - no active user session');
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    console.log(`[DEBUG:PROCESS] Authenticated user: ${user.id}`);
 
     // Fetch the job and verify owner permissions
     const { data: job, error: jobFetchError } = await supabase
@@ -63,17 +47,30 @@ export async function POST(
       .maybeSingle();
 
     if (jobFetchError || !job) {
+      console.warn(`[DEBUG:PROCESS] Job fetch error or not found: ${jobId}`, jobFetchError);
       return NextResponse.json({ error: 'Job not found' }, { status: 404 });
     }
 
-    // Verify ownership
+    // Verify notebook ownership
     if (job.notebooks?.owner_id !== user.id) {
+      console.warn(`[DEBUG:PROCESS] Forbidden - user ${user.id} does not own notebook of job ${jobId}`);
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
+
+    if (!job.note_id) {
+      console.warn(`[DEBUG:PROCESS] Job ${jobId} has no associated note_id`);
+      return NextResponse.json(
+        { error: 'Job has no associated note ID' },
+        { status: 400 }
+      );
+    }
+
+    console.log(`[DEBUG:PROCESS] Found job: status=${job.status}, stage=${job.stage}, note_id=${job.note_id}`);
 
     // IDEMPOTENCY CHECK:
     // If the job is already completed or currently in progress, do not duplicate work.
     if (job.status === 'draft_ready') {
+      console.log(`[DEBUG:PROCESS] Idempotent exit: Job ${jobId} is already draft_ready.`);
       return NextResponse.json({
         message: 'Job has already been processed',
         status: 'draft_ready',
@@ -82,7 +79,14 @@ export async function POST(
       });
     }
 
-    if (job.status === 'processing') {
+    // A run that crashed or was killed leaves the job 'processing' with no further
+    // updates; after STALE_LOCK_MS (longer than maxDuration) it may be resumed safely.
+    const lastUpdateMs = Date.parse(job.updated_at);
+    const isStaleLock =
+      Number.isFinite(lastUpdateMs) && Date.now() - lastUpdateMs > STALE_LOCK_MS;
+
+    if (job.status === 'processing' && !isStaleLock) {
+      console.log(`[DEBUG:PROCESS] Idempotent exit: Job ${jobId} is currently being processed.`);
       return NextResponse.json({
         message: 'Job is currently being processed',
         status: 'processing',
@@ -91,118 +95,63 @@ export async function POST(
       });
     }
 
-    // Begin processing
-    let currentLogs = Array.isArray(job.log) ? [...job.log] : [];
+    // Execute the real five-stage AI pipeline
+    console.log(`[DEBUG:PROCESS] Starting AI Pipeline for job ${jobId}, note ${job.note_id}...`);
+    const result = await runPipelineJob({
+      jobId,
+      noteId: job.note_id,
+      supabase,
+      startedAtMs: requestStartedAt,
+      timeBudgetMs: PROCESS_TIME_BUDGET_MS,
+    });
 
-    const appendLog = (stage: string, message: string) => {
-      currentLogs.push({
-        stage,
-        timestamp: new Date().toISOString(),
-        message,
-      });
-    };
+    console.log(`[DEBUG:PROCESS] AI Pipeline execution result:`, {
+      success: result.success,
+      status: result.status,
+      jobId: result.jobId,
+      error: result.error,
+      flagsCount: result.flagsCount,
+      pagesDone: result.pagesDone,
+      pagesTotal: result.pagesTotal,
+    });
 
-    // Stage 1: Preparing photo
-    appendLog('preparing_photo', 'Auto-rotating from EXIF, enhancing contrast and sharpness');
-    await supabase
-      .from('jobs')
-      .update({
-        status: 'processing',
-        stage: 'preparing_photo',
-        log: currentLogs,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', jobId);
-    await sleep(700);
-
-    // Stage 2: Reading handwriting
-    appendLog('reading_handwriting', 'Extracting raw handwriting manuscript lines');
-    await supabase
-      .from('jobs')
-      .update({
-        stage: 'reading_handwriting',
-        log: currentLogs,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', jobId);
-    await sleep(800);
-
-    // Stage 3: Cleaning text
-    appendLog('cleaning_text', 'Structuring mathematical symbols, technical terms, and headings');
-    await supabase
-      .from('jobs')
-      .update({
-        stage: 'cleaning_text',
-        log: currentLogs,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', jobId);
-    await sleep(800);
-
-    // Stage 4: Checking for mistakes
-    appendLog('checking_mistakes', 'Flagging low-confidence handwritten tokens for author review');
-    await supabase
-      .from('jobs')
-      .update({
-        stage: 'checking_mistakes',
-        log: currentLogs,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', jobId);
-    await sleep(700);
-
-    // Write placeholder draft note content
-    if (job.note_id) {
-      await supabase
-        .from('notes')
-        .update({
-          content: STUB_DRAFT_TEXT,
-          flags: STUB_FLAGS,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', job.note_id);
+    if (!result.success) {
+      return NextResponse.json(
+        {
+          error: result.error || 'Pipeline processing failed',
+          technicalError: result.technicalError,
+          jobId,
+          noteId: job.note_id,
+          status: 'failed',
+        },
+        { status: 200 }
+      );
     }
 
-    // Final Stage: draft_ready
-    appendLog('draft_ready', 'Draft note generated successfully');
-    const { data: updatedJob } = await supabase
-      .from('jobs')
-      .update({
-        status: 'draft_ready',
-        stage: 'draft_ready',
-        log: currentLogs,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', jobId)
-      .select()
-      .single();
+    if (result.status === 'resumable' || result.status === 'in_progress') {
+      return NextResponse.json({
+        message:
+          result.status === 'resumable'
+            ? 'Processing paused to stay within the time limit; call again to resume'
+            : 'Job is currently being processed',
+        status: result.status === 'resumable' ? 'resumable' : 'processing',
+        jobId: result.jobId,
+        noteId: result.noteId,
+        pagesDone: result.pagesDone,
+        pagesTotal: result.pagesTotal,
+      });
+    }
 
     return NextResponse.json({
       message: 'Processing complete',
       status: 'draft_ready',
-      jobId: updatedJob?.id || jobId,
-      noteId: updatedJob?.note_id || job.note_id,
+      jobId: result.jobId,
+      noteId: result.noteId,
+      flagsCount: result.flagsCount,
+      failedPages: result.failedPages ?? [],
     });
   } catch (error) {
-    console.error('Job processing error:', error);
-
-    // Attempt to set job status to failed
-    try {
-      const { id: jobId } = await params;
-      const supabase = await createClient();
-      await supabase
-        .from('jobs')
-        .update({
-          status: 'failed',
-          stage: 'failed',
-          error: error instanceof Error ? error.message : 'Unknown processing error',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', jobId);
-    } catch {
-      // Ignore fallback error
-    }
-
+    console.error('[DEBUG:PROCESS] Unexpected route exception:', error);
     return NextResponse.json(
       { error: 'Internal server error during job processing' },
       { status: 500 }

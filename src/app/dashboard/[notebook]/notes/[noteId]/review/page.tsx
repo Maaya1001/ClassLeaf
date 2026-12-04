@@ -3,6 +3,12 @@ import { createClient } from '@/lib/supabase/server';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import Link from 'next/link';
 
+interface FlagItem {
+  word?: string;
+  confidence?: number;
+  reason?: string;
+}
+
 interface ReviewPageProps {
   params: Promise<{ notebook: string; noteId: string }>;
 }
@@ -57,7 +63,20 @@ export default async function NoteReviewPage({ params }: ReviewPageProps) {
     .eq('note_id', note.id)
     .order('order_index', { ascending: true });
 
-  const flagsList = Array.isArray(note.flags) ? note.flags : [];
+  const flagsList = (Array.isArray(note.flags) ? note.flags : []) as unknown as FlagItem[];
+
+  // Pages that could not be transcribed in the most recent processing job
+  const { data: latestJob } = await supabase
+    .from('jobs')
+    .select('failed_pages')
+    .eq('note_id', note.id)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const failedPages = (Array.isArray(latestJob?.failed_pages) ? latestJob.failed_pages : [])
+    .filter((p): p is number => typeof p === 'number')
+    .sort((a, b) => a - b);
 
   return (
     <div className="min-h-screen bg-[var(--canvas)] text-[var(--text-primary)] flex flex-col justify-between">
@@ -152,6 +171,19 @@ export default async function NoteReviewPage({ params }: ReviewPageProps) {
           </Link>
         </div>
 
+        {/* Partial transcription notice */}
+        {failedPages.length > 0 && (
+          <p
+            role="status"
+            className="text-[13px] text-[var(--status-flagged-text)] bg-[var(--status-flagged-bg)] border border-[var(--status-flagged-border)] rounded-xl px-4 py-2.5"
+          >
+            {failedPages.length === 1
+              ? `Page ${failedPages[0]} couldn't be read and was skipped.`
+              : `Pages ${failedPages.slice(0, -1).join(', ')} and ${failedPages[failedPages.length - 1]} couldn't be read and were skipped.`}{' '}
+            The other pages are in this draft.
+          </p>
+        )}
+
         {/* Note Metadata Banner */}
         <div className="bg-[var(--surface)] border border-[var(--border-rule)] rounded-2xl p-6 shadow-xs flex flex-col gap-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -220,12 +252,12 @@ export default async function NoteReviewPage({ params }: ReviewPageProps) {
                 Flagged Words ({flagsList.length})
               </span>
               <div className="flex flex-wrap gap-2">
-                {flagsList.map((flag: any, idx: number) => (
+                {flagsList.map((flag: FlagItem, idx: number) => (
                   <span
                     key={idx}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--status-flagged-bg)] text-[var(--status-flagged-text)] text-[12px] font-mono border border-[var(--status-flagged-border)]"
                   >
-                    <span>{flag.word || flag}</span>
+                    <span>{flag.word || String(flag)}</span>
                     {flag.confidence && (
                       <span className="text-[10px] opacity-75">
                         ({Math.round(flag.confidence * 100)}%)

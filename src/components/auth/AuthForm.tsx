@@ -30,38 +30,38 @@ export function AuthForm({ initialMode = 'signup' }: AuthFormProps) {
   useEffect(() => {
     if (mode !== 'signup') return;
 
-    const trimmed = username.trim().toLowerCase();
-    if (!trimmed) {
-      setUsernameStatus('idle');
-      setUsernameErrorMsg('');
-      return;
-    }
-
-    if (trimmed.length < 3) {
-      setUsernameStatus('invalid');
-      setUsernameErrorMsg('At least 3 characters required');
-      return;
-    }
-    if (trimmed.length > 20) {
-      setUsernameStatus('invalid');
-      setUsernameErrorMsg('Maximum 20 characters allowed');
-      return;
-    }
-    if (trimmed.startsWith('-') || trimmed.endsWith('-')) {
-      setUsernameStatus('invalid');
-      setUsernameErrorMsg('Cannot start or end with a hyphen');
-      return;
-    }
-    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(trimmed)) {
-      setUsernameStatus('invalid');
-      setUsernameErrorMsg('Lowercase letters, numbers, and hyphens only');
-      return;
-    }
-
-    setUsernameStatus('checking');
-    setUsernameErrorMsg('');
-
     const timer = setTimeout(async () => {
+      const trimmed = username.trim().toLowerCase();
+      if (!trimmed) {
+        setUsernameStatus('idle');
+        setUsernameErrorMsg('');
+        return;
+      }
+
+      if (trimmed.length < 3) {
+        setUsernameStatus('invalid');
+        setUsernameErrorMsg('At least 3 characters required');
+        return;
+      }
+      if (trimmed.length > 20) {
+        setUsernameStatus('invalid');
+        setUsernameErrorMsg('Maximum 20 characters allowed');
+        return;
+      }
+      if (trimmed.startsWith('-') || trimmed.endsWith('-')) {
+        setUsernameStatus('invalid');
+        setUsernameErrorMsg('Cannot start or end with a hyphen');
+        return;
+      }
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(trimmed)) {
+        setUsernameStatus('invalid');
+        setUsernameErrorMsg('Lowercase letters, numbers, and hyphens only');
+        return;
+      }
+
+      setUsernameStatus('checking');
+      setUsernameErrorMsg('');
+
       try {
         const res = await fetch('/api/auth/check-username', {
           method: 'POST',
@@ -80,7 +80,7 @@ export function AuthForm({ initialMode = 'signup' }: AuthFormProps) {
         setUsernameStatus('invalid');
         setUsernameErrorMsg('Error checking username availability');
       }
-    }, 400);
+    }, 300);
 
     return () => clearTimeout(timer);
   }, [username, mode]);

@@ -3,7 +3,6 @@
 import React, { useState, useRef, useEffect, useTransition } from 'react';
 import Link from 'next/link';
 import {
-  MAX_FILE_SIZE_BYTES,
   MAX_IMAGES_PER_UPLOAD,
   STAGE_LABELS,
   STAGES_ORDER,
@@ -23,12 +22,22 @@ interface UploadManuscriptProps {
   notebookTitle: string;
 }
 
-interface JobStatusResponse {
+export interface JobLogItem {
+  stage: string;
+  timestamp: string;
+  durationMs?: number;
+  message: string;
+  technicalError?: string;
+}
+
+export interface JobStatusResponse {
   id: string;
   status: 'queued' | 'processing' | 'draft_ready' | 'failed';
   stage: string | null;
   error: string | null;
+  technicalError?: string | null;
   noteId: string | null;
+  log?: JobLogItem[];
 }
 
 export function UploadManuscript({
@@ -50,6 +59,24 @@ export function UploadManuscript({
   const [jobId, setJobId] = useState<string | null>(null);
   const [noteId, setNoteId] = useState<string | null>(null);
   const [jobData, setJobData] = useState<JobStatusResponse | null>(null);
+  const [copiedLogs, setCopiedLogs] = useState(false);
+
+  const handleCopyDebug = () => {
+    const debugInfo = {
+      jobId,
+      noteId,
+      status: jobData?.status,
+      stage: jobData?.stage,
+      error: jobData?.error,
+      technicalError: jobData?.technicalError,
+      logs: jobData?.log,
+    };
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(JSON.stringify(debugInfo, null, 2));
+      setCopiedLogs(true);
+      setTimeout(() => setCopiedLogs(false), 2500);
+    }
+  };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -116,6 +143,68 @@ export function UploadManuscript({
     };
   }, [images]);
 
+  // Stops the processing re-trigger loop when the component unmounts
+  const processingLoopActiveRef = useRef(true);
+  useEffect(() => {
+    processingLoopActiveRef.current = true;
+    return () => {
+      processingLoopActiveRef.current = false;
+    };
+  }, []);
+
+  /**
+   * Calls POST /api/jobs/[id]/process until the job finishes. The server processes
+   * as many pages as fit in one request's time budget and answers 'resumable' when
+   * pages remain, so we call again right away. If another run owns the job
+   * ('processing') or the request fails at the network/server level, we pause and
+   * retry; the server only resumes a 'processing' job once its lock is stale.
+   */
+  const runProcessingLoop = async (targetJobId: string, targetNoteId: string) => {
+    const MAX_TRIGGERS = 20;
+    const PAUSE_MS = 15000;
+    const pause = () => new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+
+    for (let triggerCount = 1; triggerCount <= MAX_TRIGGERS; triggerCount++) {
+      if (!processingLoopActiveRef.current) return;
+      console.log(`[CLIENT-DEBUG] Triggering POST /api/jobs/${targetJobId}/process (run ${triggerCount})...`);
+      try {
+        const res = await fetch(`/api/jobs/${targetJobId}/process`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        const data = await res.json().catch(() => ({}));
+        console.log(`[CLIENT-DEBUG] /api/jobs/${targetJobId}/process returned:`, res.status, data);
+
+        if (res.status >= 500) {
+          await pause();
+          continue;
+        }
+
+        if (!res.ok || data.status === 'failed') {
+          console.warn('[CLIENT-DEBUG] Pipeline reported failure:', data.error);
+          setJobData({
+            id: targetJobId,
+            status: 'failed',
+            stage: data.stage || 'failed',
+            error: data.error || 'Transcription failed. Please try again.',
+            technicalError: data.technicalError,
+            noteId: targetNoteId,
+          });
+          return;
+        }
+
+        if (data.status === 'draft_ready') return;
+        if (data.status === 'resumable') continue;
+
+        // 'processing': another run is working on this job; check back shortly
+        await pause();
+      } catch (err) {
+        console.error('[CLIENT-DEBUG] Job process trigger network warning:', err);
+        await pause();
+      }
+    }
+  };
+
   // Submit and initiate job
   const handleUploadSubmit = async () => {
     if (!title.trim()) {
@@ -128,6 +217,7 @@ export function UploadManuscript({
     }
 
     setClientError(null);
+    console.log('[CLIENT-DEBUG] handleUploadSubmit initiated. Title:', title, 'Images count:', images.length);
 
     startSubmit(async () => {
       try {
@@ -138,29 +228,31 @@ export function UploadManuscript({
           formData.append('images', img.file);
         });
 
+        console.log('[CLIENT-DEBUG] Sending POST /api/upload...');
         const uploadRes = await fetch('/api/upload', {
           method: 'POST',
           body: formData,
         });
 
         const uploadData = await uploadRes.json();
+        console.log('[CLIENT-DEBUG] POST /api/upload response status:', uploadRes.status, uploadData);
+
         if (!uploadRes.ok) {
+          console.warn('[CLIENT-DEBUG] Upload returned non-ok status:', uploadRes.status, uploadData.error);
           setClientError(uploadData.error || 'Failed to submit photos.');
           return;
         }
 
         const newJobId = uploadData.jobId;
         const newNoteId = uploadData.noteId;
+        console.log('[CLIENT-DEBUG] Upload successful. Starting job:', newJobId, 'Note:', newNoteId);
         setJobId(newJobId);
         setNoteId(newNoteId);
 
-        // Trigger processing
-        fetch(`/api/jobs/${newJobId}/process`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-        }).catch((err) => console.error('Job process trigger warning:', err));
+        // Trigger processing (re-triggers automatically until the job finishes)
+        void runProcessingLoop(newJobId, newNoteId);
       } catch (err: unknown) {
-        console.error(err);
+        console.error('[CLIENT-DEBUG] Upload exception:', err);
         setClientError('A network error occurred while uploading. Please try again.');
       }
     });
@@ -175,17 +267,22 @@ export function UploadManuscript({
     const poll = async () => {
       try {
         const res = await fetch(`/api/jobs/${jobId}`);
-        if (!res.ok) return;
+        if (!res.ok) {
+          console.warn(`[CLIENT-DEBUG] Poll /api/jobs/${jobId} failed with HTTP ${res.status}`);
+          return;
+        }
         const data: JobStatusResponse = await res.json();
         if (!isPolling) return;
 
+        console.log(`[CLIENT-DEBUG] Poll status: ${data.status} | stage: ${data.stage} | error: ${data.error || 'none'}`);
         setJobData(data);
 
         if (data.status === 'draft_ready' || data.status === 'failed') {
+          console.log(`[CLIENT-DEBUG] Job reached terminal state (${data.status}). Stopping polling.`);
           isPolling = false;
         }
       } catch (err) {
-        console.error('Job poll error:', err);
+        console.error('[CLIENT-DEBUG] Job poll error:', err);
       }
     };
 
@@ -594,23 +691,81 @@ export function UploadManuscript({
           )}
 
           {jobData?.status === 'failed' && (
-            <div className="flex flex-col sm:flex-row gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setJobId(null);
-                  setJobData(null);
-                }}
-                className="flex-1 h-11 rounded-xl bg-[var(--primary-container)] hover:bg-[var(--primary-hover)] text-white text-[14px] font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                Try upload again
-              </button>
-              <Link
-                href={`/dashboard/${notebookSlug}`}
-                className="h-11 px-5 rounded-xl bg-[var(--surface-container)] text-[var(--text-primary)] text-[14px] font-medium flex items-center justify-center transition-colors"
-              >
-                Back to notebook
-              </Link>
+            <div className="flex flex-col gap-4 pt-1">
+              {/* Technical Details Accordion */}
+              <div className="rounded-xl border border-[var(--error)]/30 bg-[var(--error-container)]/30 p-4 text-[13px] flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 font-semibold text-[var(--error)]">
+                    <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                      <path
+                        fillRule="evenodd"
+                        d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                    <span>Pipeline Diagnostics</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyDebug}
+                    className="text-[11px] font-mono px-2 py-1 rounded bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-rule)] shadow-2xs transition-colors cursor-pointer"
+                  >
+                    {copiedLogs ? 'Copied to Clipboard!' : 'Copy Debug Logs'}
+                  </button>
+                </div>
+
+                <div className="text-[12px] space-y-1 font-mono text-[var(--text-secondary)] bg-[var(--surface)]/80 p-3 rounded-lg border border-[var(--border-rule)]">
+                  <div><strong className="text-[var(--text-primary)]">Stage:</strong> {jobData.stage || 'unknown'}</div>
+                  <div><strong className="text-[var(--text-primary)]">Job ID:</strong> {jobData.id}</div>
+                  <div><strong className="text-[var(--text-primary)]">Error:</strong> {jobData.error}</div>
+                  {jobData.technicalError && (
+                    <div className="text-[var(--error)]">
+                      <strong>Technical Details:</strong> {jobData.technicalError}
+                    </div>
+                  )}
+                </div>
+
+                {jobData.log && jobData.log.length > 0 && (
+                  <details className="text-[11px] font-mono mt-1">
+                    <summary className="cursor-pointer font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] select-none">
+                      View Execution Timeline ({jobData.log.length} events)
+                    </summary>
+                    <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto p-2 bg-[var(--surface)]/60 rounded border border-[var(--border-rule)]">
+                      {jobData.log.map((entry, idx) => (
+                        <div key={idx} className="flex flex-col border-b border-[var(--border-rule)]/40 pb-1 last:border-0">
+                          <div className="flex items-center justify-between text-[10px] text-[var(--outline)]">
+                            <span>[{entry.stage}] {new Date(entry.timestamp).toLocaleTimeString()}</span>
+                            {entry.durationMs !== undefined && <span>{entry.durationMs}ms</span>}
+                          </div>
+                          <span className="text-[var(--text-primary)]">{entry.message}</span>
+                          {entry.technicalError && (
+                            <span className="text-[var(--error)] text-[10px]">{entry.technicalError}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJobId(null);
+                    setJobData(null);
+                  }}
+                  className="flex-1 h-11 rounded-xl bg-[var(--primary-container)] hover:bg-[var(--primary-hover)] text-white text-[14px] font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  Try upload again
+                </button>
+                <Link
+                  href={`/dashboard/${notebookSlug}`}
+                  className="h-11 px-5 rounded-xl bg-[var(--surface-container)] text-[var(--text-primary)] text-[14px] font-medium flex items-center justify-center transition-colors"
+                >
+                  Back to notebook
+                </Link>
+              </div>
             </div>
           )}
         </div>

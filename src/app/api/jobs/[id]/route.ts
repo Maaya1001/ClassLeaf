@@ -19,7 +19,7 @@ export async function GET(
     // Query job and its parent notebook to verify ownership
     const { data: job, error } = await supabase
       .from('jobs')
-      .select('id, notebook_id, note_id, status, stage, error, log, created_at, updated_at, notebooks(owner_id)')
+      .select('id, notebook_id, note_id, status, stage, error, log, failed_pages, created_at, updated_at, notebooks(owner_id)')
       .eq('id', jobId)
       .maybeSingle();
 
@@ -40,6 +40,7 @@ export async function GET(
       stage: job.stage,
       error: job.error,
       log: job.log,
+      failedPages: Array.isArray(job.failed_pages) ? job.failed_pages : [],
       createdAt: job.created_at,
       updatedAt: job.updated_at,
     });

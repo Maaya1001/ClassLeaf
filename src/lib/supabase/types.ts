@@ -150,6 +150,7 @@ export type Database = {
           stage: string | null;
           error: string | null;
           log: Json;
+          failed_pages: Json;
           created_at: string;
           updated_at: string;
         };
@@ -161,6 +162,7 @@ export type Database = {
           stage?: string | null;
           error?: string | null;
           log?: Json;
+          failed_pages?: Json;
           created_at?: string;
           updated_at?: string;
         };
@@ -172,6 +174,7 @@ export type Database = {
           stage?: string | null;
           error?: string | null;
           log?: Json;
+          failed_pages?: Json;
           created_at?: string;
           updated_at?: string;
         };
@@ -185,12 +188,73 @@ export type Database = {
           }
         ];
       };
+      job_pages: {
+        Row: {
+          id: string;
+          job_id: string;
+          image_id: string;
+          page_index: number;
+          status: 'queued' | 'processing' | 'done' | 'failed';
+          result: Json | null;
+          error: string | null;
+          attempts: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          job_id: string;
+          image_id: string;
+          page_index: number;
+          status?: 'queued' | 'processing' | 'done' | 'failed';
+          result?: Json | null;
+          error?: string | null;
+          attempts?: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          job_id?: string;
+          image_id?: string;
+          page_index?: number;
+          status?: 'queued' | 'processing' | 'done' | 'failed';
+          result?: Json | null;
+          error?: string | null;
+          attempts?: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "job_pages_job_id_fkey";
+            columns: ["job_id"];
+            isOneToOne: false;
+            referencedRelation: "jobs";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "job_pages_image_id_fkey";
+            columns: ["image_id"];
+            isOneToOne: false;
+            referencedRelation: "images";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      claim_gemini_slot: {
+        Args: { p_min_interval_ms: number };
+        Returns: number;
+      };
+      count_pages_uploaded_since: {
+        Args: { p_since: string; p_owner_id?: string | null };
+        Returns: number;
+      };
     };
     Enums: {
       [_ in never]: never;

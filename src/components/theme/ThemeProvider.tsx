@@ -19,7 +19,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const saved = localStorage.getItem('classleaf-theme') as Theme | null;
     if (saved && (saved === 'light' || saved === 'dark' || saved === 'system')) {
-      setThemeState(saved);
+      queueMicrotask(() => setThemeState(saved));
     }
   }, []);
 
