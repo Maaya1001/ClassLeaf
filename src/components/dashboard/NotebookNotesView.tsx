@@ -309,7 +309,7 @@ export function NotebookNotesView({
                   {/* Actions Strip */}
                   <div className="flex items-center gap-2">
                     <Link
-                      href={`/dashboard/${notebook.slug}/notes/${note.id}/review`}
+                      href={`/dashboard/${notebook.slug}/${note.id}`}
                       className="flex-1 h-9 px-3 rounded-lg bg-[var(--primary-container)] hover:bg-[var(--primary-hover)] text-white text-[13px] font-medium flex items-center justify-center gap-1.5 transition-colors shadow-xs"
                     >
                       <svg
