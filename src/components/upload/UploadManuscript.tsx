@@ -673,7 +673,7 @@ export function UploadManuscript({
           {jobData?.status === 'draft_ready' && (
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <Link
-                href={`/dashboard/${notebookSlug}/notes/${noteId || jobData.noteId}/review`}
+                href={`/dashboard/${notebookSlug}/${noteId || jobData.noteId}`}
                 className="flex-1 h-12 rounded-xl bg-[var(--primary-container)] hover:bg-[var(--primary-hover)] text-white text-[15px] font-medium flex items-center justify-center gap-2 shadow-xs transition-colors"
               >
                 <span>Open draft note for review</span>
