@@ -7,12 +7,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "npx tsx scripts/test-validations.ts && npx tsx scripts/test-pipeline.ts && npx tsx scripts/test-reliability.ts && npx tsx scripts/test-review.ts"
+    "test": "npx tsx scripts/test-validations.ts && npx tsx scripts/test-pipeline.ts && npx tsx scripts/test-reliability.ts && npx tsx scripts/test-review.ts && npx tsx scripts/test-public.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.0",
+    "hast-util-to-html": "^9.0.7",
+    "katex": "^0.19.1",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -21,9 +23,11 @@
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "remark-parse": "^11.0.0",
+    "remark-rehype": "^11.1.2",
     "sharp": "^0.35.5",
-    "zod": "^4.6.7",
-    "katex": "^0.19.1"
+    "unified": "^11.0.5",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

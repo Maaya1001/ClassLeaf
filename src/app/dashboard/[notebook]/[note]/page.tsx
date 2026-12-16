@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
+import { repairMarkers } from '@/lib/review/markers';
 import { NoteReviewWorkspace, type ReviewPhoto } from '@/components/review/NoteReviewWorkspace';
 // Formula styles for FlaggedMarkdown (KaTeX). Imported here so tests can render the component in Node.
 import 'katex/dist/katex.min.css';
@@ -107,7 +108,8 @@ export default async function NoteReviewPage({ params }: ReviewPageProps) {
       notebookTitle={notebook.title}
       username={profile?.username ?? null}
       initialTitle={note.title}
-      initialContent={note.content ?? ''}
+      // Older drafts may hold broken markers ("[?U? x]"): show them as real flags.
+      initialContent={repairMarkers(note.content ?? '').content}
       initialStatus={note.status}
       createdAt={note.created_at}
       photos={photos}

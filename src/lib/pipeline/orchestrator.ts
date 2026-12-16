@@ -8,6 +8,7 @@ import { extractText, extractedLineSchema, ExtractedLine } from '@/lib/pipeline/
 import { cleanAndStructure } from '@/lib/pipeline/clean';
 import { extractAndCleanPage } from '@/lib/pipeline/combined';
 import { verifyAndFlag } from '@/lib/pipeline/verify';
+import { repairMarkers } from '@/lib/review/markers';
 import {
   createJobCallPacer,
   createSharedGeminiPacer,
@@ -910,7 +911,9 @@ export async function runPipelineJob({
       'Comparing extraction against cleaned text to flag uncertain words and model edits...'
     );
 
-    const verification = verifyAndFlag(allExtractedLines, finalMarkdown);
+    // Broken markers ("[?U? x]", "[?word]") become proper [?word?] flags first,
+    // so they are counted, shown on the review page and never published as-is.
+    const verification = verifyAndFlag(allExtractedLines, repairMarkers(finalMarkdown).content);
 
     await appendAndSyncLog(
       'checking_mistakes',

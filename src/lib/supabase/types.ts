@@ -73,6 +73,7 @@ export type Database = {
           created_at: string;
           updated_at: string;
           published_at: string | null;
+          slug: string | null;
         };
         Insert: {
           id?: string;
@@ -84,6 +85,7 @@ export type Database = {
           created_at?: string;
           updated_at?: string;
           published_at?: string | null;
+          slug?: string | null;
         };
         Update: {
           id?: string;
@@ -95,6 +97,7 @@ export type Database = {
           created_at?: string;
           updated_at?: string;
           published_at?: string | null;
+          slug?: string | null;
         };
         Relationships: [
           {

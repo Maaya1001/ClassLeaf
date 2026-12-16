@@ -157,8 +157,42 @@ body {
   font-size: 14px;
   line-height: 22px;
 }
-.note-prose pre code { background: none; padding: 0; }
+.note-prose pre code { background: none; padding: 0; font-size: inherit; }
 .note-prose table { width: 100%; border-collapse: collapse; font-family: var(--font-sans); font-size: 14px; display: block; overflow-x: auto; }
 .note-prose th, .note-prose td { border: 1px solid var(--border-rule); padding: 0.4rem 0.6rem; text-align: left; }
 .note-prose th { background: var(--surface-container-low); font-weight: 600; }
 .note-prose hr { border: 0; border-top: 1px solid var(--border-rule); margin: 1.75rem 0; }
+
+.note-prose h5, .note-prose h6 { font-size: 16px; }
+.note-prose mark { background: var(--status-flagged-bg); color: inherit; padding: 0 0.15em; border-radius: 3px; }
+
+/* Public reader: print / save as PDF without the page chrome. */
+@media print {
+  .no-print { display: none !important; }
+  .reader-theme .note-prose > * { content-visibility: visible !important; }
+  html, body { background: #fff !important; color: #000 !important; }
+  .note-prose { color: #000; }
+  article { border: 0 !important; padding: 0 !important; background: #fff !important; break-inside: auto; }
+}
+/* Wide formulas scroll inside the column instead of widening the page. */
+.note-prose .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25em 0; }
+
+/*
+ * Long notes (KaTeX makes thousands of elements): let the browser skip layout
+ * and paint for blocks that are off screen. Visible blocks render normally;
+ * "auto" remembers each block's real height once it has been seen.
+ */
+.reader-theme .note-prose > * { content-visibility: auto; contain-intrinsic-size: auto 3rem; }
+
+.note-image-alt { color: var(--text-secondary); font-style: italic; }
+
+/*
+ * Public reader, dark mode: the app-wide dark --primary (#428E89) is under
+ * 4.5:1 as text on the dark canvas and with white text on it. Lighter teal
+ * with dark button text passes (5.2–5.9:1). Scoped to the reader for now.
+ */
+.dark .reader-theme {
+  --primary: #5AA6A0;
+  --primary-hover: #6BB4AE;
+  --on-primary: #10201F;
+}

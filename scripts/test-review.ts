@@ -16,6 +16,7 @@ import {
   flagsFromMarkers,
   formatFlagCounter,
   sanitizeReplacement,
+  repairMarkers,
 } from '../src/lib/review/markers';
 import { prepareMath } from '../src/lib/review/math';
 import { FlaggedMarkdown } from '../src/components/review/FlaggedMarkdown';
@@ -383,6 +384,39 @@ async function runTests() {
       'Flags after a display block stay clickable at their stored offsets'
     );
     assert(/<ol>[\s\S]*katex-display[\s\S]*<\/ol>/.test(alignedHtml) && alignedHtml.includes('Next'), 'A formula inside a numbered list keeps the list together');
+  }
+
+  // ---------------------------------------------------------------------------
+  console.log('\n8. Broken flags are caught');
+  {
+    const broken = String.raw`$\text{First}(A) = \text{First}(B) [?U? \text{First}(C)]$`;
+    const fixed = repairMarkers(broken);
+    assert(
+      fixed.repaired === 1 && fixed.content === String.raw`$\text{First}(A) = \text{First}(B) [?U?] \text{First}(C)$`,
+      '"[?U? rest]" becomes a proper flag and its stray "]" is dropped'
+    );
+    const variants = repairMarkers('A [?ATP? ] B [ ?NADPH?] C [?Krebs] D [?] E [?word? end');
+    assert(
+      variants.repaired === 5 && findMarkers(variants.content).map((m) => m.word).join('|') === 'ATP|NADPH|Krebs|unclear|word',
+      'Spaced, half-closed, empty and unclosed markers all become flags'
+    );
+    const untouched = 'Fine [?ok?], a [link](https://x.y), `[?code? x]`, \\[ x \\] and a[i]';
+    assert(repairMarkers(untouched).repaired === 0 && repairMarkers(untouched).content === untouched, 'Correct markers, links, code and math brackets are left alone');
+
+    // The review page shows it as a clickable flag on the formula.
+    const html = renderToStaticMarkup(createElement(FlaggedMarkdown, { content: fixed.content, onFlagClick: () => {} }));
+    assert(html.includes('<button') && !html.includes('[?U?') && !html.includes('katex-error'), 'The repaired flag is clickable on the review page');
+
+    // Saving a draft stores the repaired form; publishing counts and strips it.
+    const db = seed();
+    db.userId = ALICE;
+    const client = db.client();
+    await saveNote(client, { noteId: NOTE_DRAFT, title: 'Lecture 1', content: broken });
+    assert(noteRow(db, NOTE_DRAFT)?.content === fixed.content, 'Saving a draft stores the repaired flag');
+    const ask = await publishNote(client, { noteId: NOTE_DRAFT, title: 'Lecture 1', content: broken, confirmUnresolved: false });
+    assert(!ask.ok && ask.code === 'needs_confirmation' && ask.unresolved.join() === 'U', 'Publishing asks about the broken flag like any other unchecked word');
+    const pub = await publishNote(client, { noteId: NOTE_DRAFT, title: 'Lecture 1', content: broken, confirmUnresolved: true });
+    assert(pub.ok && !String(noteRow(db, NOTE_DRAFT)?.content).includes('[?'), 'A published note never contains a broken flag');
   }
 
   console.log(`\nReview Test Results: ${passed} passed, ${failed} failed.`);

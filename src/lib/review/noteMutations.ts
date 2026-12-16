@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/supabase/types';
-import { findMarkers, flagsFromMarkers, stripAllMarkers } from '@/lib/review/markers';
+import { findMarkers, flagsFromMarkers, repairMarkers, stripAllMarkers } from '@/lib/review/markers';
+import { pickUniqueSlug, slugifyTitle } from '@/lib/public/slug';
 import {
   firstIssue,
   noteIdSchema,
@@ -27,6 +28,8 @@ export interface NotePaths {
   publicPath: string | null;
   /** Owner's notebook page, e.g. /dashboard/dbms-class-notes */
   notebookPath: string;
+  /** Public note page, e.g. /alice/dbms-class-notes/lecture-1 (null until first publish) */
+  notePublicPath: string | null;
 }
 
 export interface SavedNoteState {
@@ -35,6 +38,8 @@ export interface SavedNoteState {
   status: 'draft' | 'published';
   publishedAt: string | null;
   flagCount: number;
+  /** Stable public URL segment, set on first publish. */
+  slug: string | null;
 }
 
 export type MutationResult<T = object> =
@@ -47,7 +52,19 @@ interface OwnedNote {
   notebookId: string;
   status: 'draft' | 'published';
   publishedAt: string | null;
+  slug: string | null;
+  username: string | null;
+  notebookSlug: string;
   paths: NotePaths;
+}
+
+function buildPaths(username: string | null | undefined, notebookSlug: string, noteSlug: string | null): NotePaths {
+  const publicPath = username ? `/${username}/${notebookSlug}` : null;
+  return {
+    publicPath,
+    notebookPath: `/dashboard/${notebookSlug}`,
+    notePublicPath: publicPath && noteSlug ? `${publicPath}/${noteSlug}` : null,
+  };
 }
 
 async function requireUserId(supabase: Client): Promise<string | null> {
@@ -60,7 +77,7 @@ async function requireUserId(supabase: Client): Promise<string | null> {
 async function loadOwnedNote(supabase: Client, userId: string, noteId: string): Promise<OwnedNote | null> {
   const { data: note, error } = await supabase
     .from('notes')
-    .select('id, notebook_id, status, published_at, notebooks(slug, owner_id)')
+    .select('id, notebook_id, status, published_at, slug, notebooks(slug, owner_id)')
     .eq('id', noteId)
     .maybeSingle();
 
@@ -74,16 +91,15 @@ async function loadOwnedNote(supabase: Client, userId: string, noteId: string): 
     .eq('id', userId)
     .maybeSingle();
 
-  const slug = note.notebooks.slug;
   return {
     id: note.id,
     notebookId: note.notebook_id,
     status: note.status,
     publishedAt: note.published_at,
-    paths: {
-      publicPath: profile?.username ? `/${profile.username}/${slug}` : null,
-      notebookPath: `/dashboard/${slug}`,
-    },
+    slug: note.slug ?? null,
+    username: profile?.username ?? null,
+    notebookSlug: note.notebooks.slug,
+    paths: buildPaths(profile?.username, note.notebooks.slug, note.slug ?? null),
   };
 }
 
@@ -104,25 +120,47 @@ async function writeNote(
   note: OwnedNote,
   update: Database['public']['Tables']['notes']['Update']
 ): Promise<SavedNoteState | null> {
+  const result = await writeNoteRaw(supabase, note, update);
+  return result.ok ? result.saved : null;
+}
+
+const UNIQUE_VIOLATION = '23505';
+
+async function writeNoteRaw(
+  supabase: Client,
+  note: OwnedNote,
+  update: Database['public']['Tables']['notes']['Update']
+): Promise<{ ok: true; saved: SavedNoteState } | { ok: false; code: string | null }> {
   const { data, error } = await supabase
     .from('notes')
     .update(update)
     .eq('id', note.id)
     .eq('notebook_id', note.notebookId)
-    .select('title, content, status, published_at')
+    .select('title, content, status, published_at, slug')
     .maybeSingle();
 
   if (error || !data) {
-    if (error) console.error('[REVIEW] Note update failed:', error.message);
-    return null;
+    if (error && error.code !== UNIQUE_VIOLATION) console.error('[REVIEW] Note update failed:', error.message);
+    return { ok: false, code: error?.code ?? null };
   }
   return {
-    title: data.title,
-    content: data.content,
-    status: data.status,
-    publishedAt: data.published_at,
-    flagCount: findMarkers(data.content).length,
+    ok: true,
+    saved: {
+      title: data.title,
+      content: data.content,
+      status: data.status,
+      publishedAt: data.published_at,
+      flagCount: findMarkers(data.content).length,
+      slug: data.slug ?? null,
+    },
   };
+}
+
+/** A slug for this note that no other note in the notebook uses yet. */
+async function nextFreeSlug(supabase: Client, note: OwnedNote, title: string): Promise<string> {
+  const { data } = await supabase.from('notes').select('id, slug').eq('notebook_id', note.notebookId);
+  const taken = (data ?? []).filter((n) => n.id !== note.id && n.slug).map((n) => n.slug as string);
+  return pickUniqueSlug(slugifyTitle(title), taken);
 }
 
 export async function saveNote(
@@ -136,8 +174,9 @@ export async function saveNote(
   const auth = await authorize(supabase, input.noteId);
   if (!auth.ok) return auth;
 
-  // A published note must never show [?word?] markers to readers.
-  const content = auth.note.status === 'published' ? stripAllMarkers(input.content) : input.content;
+  // Broken markers become real flags; a published note must never show any.
+  const repaired = repairMarkers(input.content).content;
+  const content = auth.note.status === 'published' ? stripAllMarkers(repaired) : repaired;
 
   const saved = await writeNote(supabase, auth.note, {
     title: input.title,
@@ -160,7 +199,9 @@ export async function publishNote(
   const auth = await authorize(supabase, input.noteId);
   if (!auth.ok) return auth;
 
-  const unresolved = findMarkers(input.content).map((m) => m.word);
+  // Broken markers count as unchecked words too, and are stripped like the rest.
+  const content = repairMarkers(input.content).content;
+  const unresolved = findMarkers(content).map((m) => m.word);
   if (unresolved.length > 0 && !input.confirmUnresolved) {
     return {
       ok: false,
@@ -170,15 +211,32 @@ export async function publishNote(
     };
   }
 
-  const saved = await writeNote(supabase, auth.note, {
+  const update: Database['public']['Tables']['notes']['Update'] = {
     title: input.title,
-    content: stripAllMarkers(input.content),
+    content: stripAllMarkers(content),
     flags: [],
     status: 'published',
     published_at: now().toISOString(),
-  });
-  if (!saved) return { ok: false, code: 'failed', error: 'Couldn’t publish this note. Please try again.' };
-  return { ok: true, paths: auth.note.paths, note: saved };
+  };
+
+  // The slug is set once, on first publish, and kept for good after that.
+  let slug = auth.note.slug;
+  let result: Awaited<ReturnType<typeof writeNoteRaw>> | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!auth.note.slug) {
+      slug = await nextFreeSlug(supabase, auth.note, input.title);
+      update.slug = slug;
+    }
+    result = await writeNoteRaw(supabase, auth.note, update);
+    // Another note in this notebook took the same slug a moment ago: pick again.
+    if (result.ok || result.code !== UNIQUE_VIOLATION || auth.note.slug) break;
+  }
+  if (!result || !result.ok) return { ok: false, code: 'failed', error: 'Couldn’t publish this note. Please try again.' };
+  return {
+    ok: true,
+    paths: buildPaths(auth.note.username, auth.note.notebookSlug, result.saved.slug ?? slug),
+    note: result.saved,
+  };
 }
 
 export async function unpublishNote(
