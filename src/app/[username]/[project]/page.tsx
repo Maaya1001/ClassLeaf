@@ -1,134 +1,142 @@
-import { notFound } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
-import { ThemeToggle } from '@/components/theme/ThemeToggle';
+import type { Metadata } from 'next';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { getPublicNotebook } from '@/lib/public/cached';
+import { excerpt } from '@/lib/public/notebook';
+import { notFoundMetadata, publicMetadata } from '@/lib/public/metadata';
+import { NoteMarkdown } from '@/components/public/NoteMarkdown';
+import { NoteMeta } from '@/components/public/NoteMeta';
+import { OriginalPhotos } from '@/components/public/OriginalPhotos';
+import { NotebookContext, ReaderFooter, ReaderTopBar } from '@/components/public/ReaderChrome';
 
-interface PageProps {
-  params: Promise<{
-    username: string;
-    project: string;
-  }>;
+/*
+ * Public notebook: every published note, oldest first. No login.
+ *
+ * Cached (ISR): rendered on first visit, then served from cache. The review
+ * page's server actions regenerate it on publish / unpublish / edit / delete
+ * (revalidateTag + revalidatePath), so changes show within seconds. The
+ * revalidate below is only a safety net (PUBLIC_PAGE_REVALIDATE_SECONDS); it
+ * must be a literal for Next.js to read it.
+ */
+export const revalidate = 3600;
+
+/** Nothing is prerendered at build; each notebook is cached on first visit. */
+export function generateStaticParams(): { username: string; project: string }[] {
+  return [];
 }
 
-export async function generateMetadata({ params }: PageProps) {
+interface PageProps {
+  params: Promise<{ username: string; project: string }>;
+}
+
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { username, project } = await params;
-  return {
-    title: `${project} by @${username} — ClassLeaf`,
-    description: `Public shared notebook for ${project} by @${username}.`,
-  };
+  const data = await getPublicNotebook(username, project);
+  if (!data) return notFoundMetadata;
+
+  const count = data.notes.length;
+  const description =
+    data.notebook.description?.trim() ||
+    `${count} ${count === 1 ? 'note' : 'notes'} by @${data.username}. ${excerpt(data.notes[0].content, 120)}`;
+  return publicMetadata({
+    title: `${data.notebook.title} — @${data.username} on ClassLeaf`,
+    description: excerpt(description, 200),
+    path: `/${data.username}/${data.notebook.slug}`,
+    type: 'website',
+    author: data.username,
+  });
 }
 
 export default async function PublicNotebookPage({ params }: PageProps) {
   const { username, project } = await params;
-  const supabase = await createClient();
+  const data = await getPublicNotebook(username, project);
+  // Missing user, missing notebook, or no published notes: all the same 404.
+  if (!data) notFound();
 
-  // 1. Verify that the user profile exists
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, username')
-    .eq('username', username.toLowerCase())
-    .maybeSingle();
-
-  if (!profile) {
-    notFound();
-  }
-
-  // 2. Verify that the notebook exists for this user
-  const { data: notebook } = await supabase
-    .from('notebooks')
-    .select('*')
-    .eq('owner_id', profile.id)
-    .eq('slug', project.toLowerCase())
-    .maybeSingle();
-
-  if (!notebook) {
-    notFound();
-  }
+  const base = `/${data.username}/${data.notebook.slug}`;
 
   return (
-    <div className="min-h-screen bg-[var(--canvas)] text-[var(--text-primary)] flex flex-col justify-between">
-      {/* Header */}
-      <header className="border-b border-[var(--border-rule)] bg-[var(--surface)] sticky top-0 z-40 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2.5 text-[var(--primary)] hover:opacity-90">
-              <svg
-                className="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                strokeWidth={1.8}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-                />
-              </svg>
-              <span className="font-serif font-semibold text-[19px] tracking-tight text-[var(--text-primary)]">
-                ClassLeaf
-              </span>
-            </Link>
-            <span className="text-[var(--outline-variant)] select-none">/</span>
-            <span className="text-[13px] font-mono text-[var(--text-secondary)]">@{username}</span>
-            <span className="text-[var(--outline-variant)] select-none">/</span>
-            <span className="text-[13px] font-mono font-medium text-[var(--text-primary)]">{project}</span>
-          </div>
+    <div className="mx-auto w-full max-w-6xl flex-1 px-5 pt-4 pb-10 sm:px-8">
+      <ReaderTopBar />
 
-          <div className="flex items-center gap-3">
-            <ThemeToggle />
-            <Link
-              href="/login"
-              className="text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-3.5 py-1.5 rounded-lg border border-[var(--border-rule)] bg-[var(--surface)] hover:bg-[var(--surface-container)] transition-colors"
-            >
-              Sign in
-            </Link>
+      <div className="mt-6 lg:grid lg:grid-cols-[minmax(0,1fr)_680px_minmax(0,1fr)] lg:gap-10">
+        <nav aria-label="Notes in this notebook" className="no-print hidden lg:block">
+          <div className="sticky top-8">
+            <p className="mb-3 text-[12px] font-semibold tracking-[0.04em] text-[var(--text-secondary)] uppercase">Contents</p>
+            <ol className="flex flex-col gap-1 border-l border-[var(--border-rule)]">
+              {data.notes.map((note) => (
+                <li key={note.id}>
+                  <a
+                    href={`#${note.slug}`}
+                    className="-ml-px block border-l-2 border-transparent py-1.5 pl-3 text-[14px] leading-5 text-[var(--text-secondary)] hover:border-[var(--primary)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
+                  >
+                    {note.title}
+                  </a>
+                </li>
+              ))}
+            </ol>
           </div>
-        </div>
-      </header>
+        </nav>
 
-      {/* Main Content Area */}
-      <main className="max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10 lg:py-16 flex-1 flex flex-col gap-6">
-        <div className="bg-[var(--surface)] border border-[var(--border-rule)] rounded-2xl p-6 sm:p-10 shadow-xs flex flex-col gap-6">
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] tracking-wider uppercase font-semibold bg-[var(--surface-container-low)] text-[var(--primary)]">
-                Class Notebook
-              </span>
-              <span className="text-[13px] text-[var(--text-secondary)]">
-                By @{username}
-              </span>
-            </div>
-            <h1 className="font-serif text-[28px] sm:text-[36px] font-semibold text-[var(--text-primary)] leading-tight">
-              {notebook.title}
-            </h1>
-            {notebook.description && (
-              <p className="text-[16px] text-[var(--text-secondary)] leading-relaxed max-w-2xl">
-                {notebook.description}
-              </p>
+        <main id="main" className="min-w-0">
+          <header className="flex flex-col gap-3 border-b border-[var(--border-rule)] pb-6">
+            <NotebookContext
+              as="h1"
+              username={data.username}
+              title={data.notebook.title}
+              lastUpdated={data.lastUpdated}
+              noteCount={data.notes.length}
+            />
+            {data.notebook.description && (
+              <p className="text-[15px] leading-[22px] text-[var(--text-secondary)]">{data.notebook.description}</p>
             )}
+          </header>
+
+          {data.notes.length > 1 && (
+            <details className="no-print mt-6 rounded-xl border border-[var(--border-rule)] bg-[var(--surface)] lg:hidden">
+              <summary className="flex min-h-11 cursor-pointer items-center px-4 text-[15px] font-medium">
+                Contents ({data.notes.length} notes)
+              </summary>
+              <ol className="flex flex-col px-4 pb-3">
+                {data.notes.map((note) => (
+                  <li key={note.id}>
+                    <a href={`#${note.slug}`} className="block py-2.5 text-[15px] text-[var(--primary)]">
+                      {note.title}
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+
+          <div className="mt-6 flex flex-col gap-6">
+            {data.notes.map((note) => (
+              <article
+                key={note.id}
+                id={note.slug}
+                aria-labelledby={`${note.slug}-title`}
+                className="scroll-mt-6 rounded-xl border border-[var(--border-rule)] bg-[var(--surface)] p-5 sm:p-8"
+              >
+                <div className="flex flex-col gap-4">
+                  <NoteMeta publishedAt={note.publishedAt} readMinutes={note.readMinutes} />
+                  <h2
+                    id={`${note.slug}-title`}
+                    className="font-serif text-[24px] leading-8 font-semibold tracking-[-0.01em] text-[var(--text-primary)] sm:text-[28px] sm:leading-9"
+                  >
+                    <Link href={`${base}/${note.slug}`} className="rounded hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]">
+                      {note.title}
+                    </Link>
+                  </h2>
+                  <OriginalPhotos images={note.images} noteTitle={note.title} />
+                  <NoteMarkdown content={note.content} headingShift={2} />
+                </div>
+              </article>
+            ))}
           </div>
 
-          <div className="p-8 rounded-xl bg-[var(--surface-container-low)] border border-[var(--border-rule)] text-center flex flex-col items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-[var(--surface)] border border-[var(--border-rule)] flex items-center justify-center text-[var(--primary)] shadow-xs">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-              </svg>
-            </div>
-            <p className="font-serif text-[18px] font-semibold text-[var(--text-primary)]">
-              Notebook established
-            </p>
-            <p className="text-[14px] text-[var(--text-secondary)] max-w-lg leading-relaxed">
-              Published handwritten notes and verified transcriptions for this class will appear here once published in upcoming phases.
-            </p>
-          </div>
-        </div>
-      </main>
-
-      {/* Footer */}
-      <footer className="border-t border-[var(--border-rule)] bg-[var(--surface)] py-6 text-center text-[12px] text-[var(--text-secondary)]">
-        ClassLeaf © {new Date().getFullYear()} — Built for students, notebooks, and quiet study.
-      </footer>
+          <ReaderFooter sharePath={base} shareTitle={data.notebook.title} shareLabel="Share notebook" />
+        </main>
+      </div>
     </div>
   );
 }

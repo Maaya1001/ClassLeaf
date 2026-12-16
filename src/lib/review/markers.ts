@@ -80,6 +80,62 @@ export function stripAllMarkers(content: string): string {
   return out;
 }
 
+// Broken markers the model sometimes writes instead of [?word?] (word ≤ 40 chars, one line):
+//   "[?U? rest]"  opened but closed later  → "[?U?] rest"   (the stray "]" is dropped)
+//   "[?U?"        never closed             → "[?U?]"
+//   "[?word]"     second "?" missing       → "[?word?]"
+//   "[ ?word? ]"  spaces around            → "[?word?]"
+//   "[?]", "[??]" empty                     → "[?unclear?]"
+const BROKEN_MARKER =
+  /\[[ \t]*\?[ \t]*\?{0,1}[ \t]*\]|\[[ \t]+\?([^?\[\]\n]{1,40}?)\?[ \t]*\]|\[\?([^?\[\]\n]{1,40}?)\?[ \t]+\]|\[\?([^?\[\]\n]{1,40}?)\?(?!\])|\[\?([^?\[\]\n]{1,40})\](?!\()/g;
+
+/**
+ * Rewrites malformed uncertainty markers into the proper [?word?] form, so the
+ * review page shows them as normal flags (Keep / Edit) and publishing strips
+ * them like any other marker. Code spans and blocks are left alone; correct
+ * markers are untouched. Returns how many were repaired.
+ */
+export function repairMarkers(content: string): { content: string; repaired: number } {
+  if (!content.includes('[')) return { content, repaired: 0 };
+  const masked = maskCode(content);
+  let out = '';
+  let cursor = 0;
+  let repaired = 0;
+  const regex = new RegExp(BROKEN_MARKER.source, 'g');
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(masked)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const [, spacedOpen, spacedClose, unclosed, noSecondQ] = match;
+    const raw = spacedOpen ?? spacedClose ?? unclosed ?? noSecondQ;
+    const word = raw === undefined ? 'unclear' : raw.trim();
+    if (!word) continue;
+
+    if (unclosed !== undefined) {
+      // A "]" later on the same line with no "[" before it is this marker's
+      // displaced closing bracket ("[?U? rest]"): drop it. "\]" (display math) is not.
+      const lineEnd = masked.indexOf('\n', end) === -1 ? masked.length : masked.indexOf('\n', end);
+      const rest = masked.slice(end, lineEnd);
+      const close = rest.search(/(?<!\\)\]/);
+      if (close !== -1 && !rest.slice(0, close).includes('[')) {
+        const before = content.slice(end, end + close).replace(/[ \t]+$/, '');
+        out += content.slice(cursor, start) + `[?${word}?]` + before;
+        cursor = end + close + 1;
+        repaired++;
+        continue;
+      }
+    }
+
+    out += content.slice(cursor, start) + `[?${word}?]`;
+    cursor = end;
+    repaired++;
+  }
+
+  if (repaired === 0) return { content, repaired: 0 };
+  return { content: out + content.slice(cursor), repaired };
+}
+
 /** Single-line, trimmed replacement text that cannot reintroduce a marker. */
 export function sanitizeReplacement(value: string): string {
   return value

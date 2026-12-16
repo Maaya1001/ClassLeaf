@@ -4,35 +4,19 @@ import { memo, useMemo } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSanitize from 'rehype-sanitize';
 import rehypeKatex from 'rehype-katex';
 import {
   FLAG_BLOCK_PROP,
-  FLAG_MARK_TAG,
   FLAG_OFFSET_PROP,
   FLAG_WORD_PROP,
   remarkFlagMarkers,
 } from '@/lib/review/remarkFlagMarkers';
+import { katexOptions, noteSanitizeSchema } from '@/lib/review/markdownConfig';
 import { prepareMath } from '@/lib/review/math';
 
-/**
- * Renders note markdown safely: react-markdown never renders raw HTML from the
- * content, and rehype-sanitize (GitHub's allowlist, plus our <mark> flags and
- * remark-math's classes) strips anything unexpected such as javascript: links
- * or event handlers. KaTeX runs after sanitizing, on formula text only, with
- * trust off, so \href, \url and HTML extensions in a formula are not honoured.
- */
-export const noteSanitizeSchema = {
-  ...defaultSchema,
-  tagNames: [...(defaultSchema.tagNames ?? []), FLAG_MARK_TAG],
-  attributes: {
-    ...defaultSchema.attributes,
-    code: [['className', /^language-./, 'math-inline', 'math-display']],
-    [FLAG_MARK_TAG]: [FLAG_OFFSET_PROP, FLAG_WORD_PROP, FLAG_BLOCK_PROP],
-  },
-};
-
-const katexOptions = { trust: false, strict: 'ignore', throwOnError: false, maxExpand: 500, maxSize: 20 } as const;
+// Sanitize schema and KaTeX options are shared with the public pages.
+export { noteSanitizeSchema };
 
 interface FlaggedMarkdownProps {
   content: string;
