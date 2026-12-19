@@ -1,5 +1,6 @@
 'use client';
 
+import { PUBLIC_SITE_HOST } from '@/lib/constants/public';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { CreateNotebookModal } from './CreateNotebookModal';
@@ -47,7 +48,7 @@ export function NotebookList({ username, initialNotebooks }: NotebookListProps) 
           <p className="text-[14px] text-[var(--text-secondary)]">
             Public collections accessible at{' '}
             <span className="font-mono text-[var(--primary)] font-medium">
-              classleaf.com/{username}/[slug]
+              {PUBLIC_SITE_HOST}/{username}/[slug]
             </span>
           </p>
         </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { PUBLIC_SITE_HOST } from '@/lib/constants/public';
 import React, { useRef, useState, useTransition } from 'react';
 import { useDialogFocus } from '@/components/states/useDialogFocus';
 import { useRouter } from 'next/navigation';
@@ -164,7 +165,7 @@ export function CreateNotebookModal({
             </label>
             <div className="flex items-center bg-[var(--surface-container-low)] border border-[var(--border-rule)] px-3 rounded-lg h-10 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/30">
               <span className="text-[12px] text-[var(--text-secondary)] font-mono truncate max-w-[150px]">
-                classleaf.com/{username}/
+                {PUBLIC_SITE_HOST}/{username}/
               </span>
               <input
                 id="notebook-slug"

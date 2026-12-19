@@ -210,6 +210,14 @@ Typical workflow for a prompt change: edit `src/lib/pipeline/prompts.ts`, run `n
 
 ---
 
+## Taking Photos
+
+- **Camera:** on phones and tablets the upload screen shows **Take photo**, which opens the back camera, and **Take next page** for each following page. On computers that button is hidden (it would only open a file picker), so they see **Choose files** and drag-and-drop.
+- **Clarity check:** each photo is checked in the browser before upload. A blurry, too dark, washed-out or very small photo is marked **Unclear** with advice, and **Retake photo** (or **Choose another** on a computer) replaces it in the same place. **Keep anyway** accepts it. Upload waits until every marked photo is retaken or kept, so a bad photo doesn't use a Gemini request.
+- The limits are in `src/lib/upload/clarity.ts`, set from real notebook photos. HEIC photos that a browser can't read are not checked.
+
+---
+
 ## Diagram Figures
 
 When a page has a drawing (a graph, tree, flowchart, chart or sketch), the AI returns its position along with the text. The pipeline crops it from the page photo and places it in the note where it was drawn, as `![caption](/api/figure/<id>)`. It uses no extra Gemini requests.

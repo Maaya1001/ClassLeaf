@@ -1,5 +1,6 @@
 'use client';
 
+import { PUBLIC_SITE_HOST } from '@/lib/constants/public';
 import React, { useRef, useState } from 'react';
 import { useDialogFocus } from '@/components/states/useDialogFocus';
 import { excerpt, withoutRepeatedTitle } from '@/lib/public/notebook';
@@ -187,7 +188,7 @@ export function NotebookNotesView({
         </span>
 
         <span className="text-[var(--text-secondary)] ml-auto font-mono text-[12px]">
-          Public link: classleaf.com/{username}/{notebook.slug}
+          Public link: {PUBLIC_SITE_HOST}/{username}/{notebook.slug}
         </span>
       </div>
 

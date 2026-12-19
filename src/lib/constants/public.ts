@@ -10,6 +10,18 @@
 export const PUBLIC_PAGES_NOINDEX = true;
 
 /**
+ * Host shown in "public link" labels (e.g. classleaf.tricerolabs.com/maya/…).
+ * Comes from NEXT_PUBLIC_SITE_URL, so it follows the deployed domain.
+ */
+export const PUBLIC_SITE_HOST = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_SITE_URL ?? '').host || 'classleaf.tricerolabs.com';
+  } catch {
+    return 'classleaf.tricerolabs.com';
+  }
+})();
+
+/**
  * Safety net only: published pages are regenerated on demand the moment a note
  * is published, unpublished, edited or deleted. This just bounds how stale a
  * page can get if a change happens outside those paths (e.g. a manual DB edit).

@@ -1,5 +1,6 @@
 'use client';
 
+import { PUBLIC_SITE_HOST } from '@/lib/constants/public';
 import React, { useState, useEffect, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 
@@ -356,7 +357,7 @@ export function AuthForm({ initialMode = 'signup', notice }: AuthFormProps) {
                       />
                     </svg>
                     <span className="text-[13px] font-medium font-sans">
-                      classleaf.com/{username ? username : 'username'}
+                      {PUBLIC_SITE_HOST}/{username ? username : 'username'}
                     </span>
                   </div>
 
