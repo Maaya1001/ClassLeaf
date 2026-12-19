@@ -5,9 +5,11 @@ import { useRouter } from 'next/navigation';
 
 interface AuthFormProps {
   initialMode?: 'signup' | 'login';
+  /** Message shown above the form on first load, e.g. after an email link. */
+  notice?: string;
 }
 
-export function AuthForm({ initialMode = 'signup' }: AuthFormProps) {
+export function AuthForm({ initialMode = 'signup', notice }: AuthFormProps) {
   const router = useRouter();
   const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
   const [email, setEmail] = useState('');
@@ -24,7 +26,7 @@ export function AuthForm({ initialMode = 'signup' }: AuthFormProps) {
   // Form submission state
   const [isPending, startTransition] = useTransition();
   const [formError, setFormError] = useState<string | null>(null);
-  const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(notice ?? null);
 
   // Debounced live username check
   useEffect(() => {
@@ -115,6 +117,11 @@ export function AuthForm({ initialMode = 'signup' }: AuthFormProps) {
 
         if (!res.ok) {
           setFormError(data.error || 'Authentication failed. Please check your credentials.');
+          return;
+        }
+
+        if (mode === 'signup' && data.needsConfirmation) {
+          setFormSuccess('Account created! Check your email and click the confirmation link to sign in.');
           return;
         }
 

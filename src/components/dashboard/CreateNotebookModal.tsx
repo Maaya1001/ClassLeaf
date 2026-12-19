@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useTransition } from 'react';
+import React, { useRef, useState, useTransition } from 'react';
+import { useDialogFocus } from '@/components/states/useDialogFocus';
 import { useRouter } from 'next/navigation';
 
 interface CreateNotebookModalProps {
@@ -23,6 +24,8 @@ export function CreateNotebookModal({
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, isOpen, onClose, { closeOnEscape: !isPending });
 
   if (!isOpen) return null;
 
@@ -94,7 +97,12 @@ export function CreateNotebookModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="w-full max-w-[420px] bg-[var(--surface)] border border-[var(--border-rule)] rounded-2xl p-6 shadow-xl flex flex-col gap-4 relative animate-in zoom-in-95 duration-150 text-[var(--text-primary)]">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-notebook-title"
+        className="w-full max-w-[420px] bg-[var(--surface)] border border-[var(--border-rule)] rounded-2xl p-6 shadow-xl flex flex-col gap-4 relative animate-in zoom-in-95 duration-150 text-[var(--text-primary)]">
         {/* Modal Header */}
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-2.5">
@@ -109,7 +117,7 @@ export function CreateNotebookModal({
               </svg>
             </div>
             <div>
-              <h2 className="font-serif font-semibold text-[18px] leading-tight">Create a notebook</h2>
+              <h2 id="create-notebook-title" className="font-serif font-semibold text-[18px] leading-tight">Create a notebook</h2>
               <p className="text-[12px] text-[var(--text-secondary)]">Set up your scholarly repository</p>
             </div>
           </div>
@@ -117,7 +125,7 @@ export function CreateNotebookModal({
             type="button"
             onClick={onClose}
             className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] p-1 rounded-lg transition-colors cursor-pointer"
-            aria-label="Close modal"
+            aria-label="Close dialog"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M6 18L18 6M6 6l12 12" />
@@ -154,7 +162,7 @@ export function CreateNotebookModal({
             <label className="text-[13px] font-medium text-[var(--text-primary)]" htmlFor="notebook-slug">
               Notebook URL slug
             </label>
-            <div className="flex items-center bg-[var(--surface-container-low)] border border-[var(--border-rule)] px-3 rounded-lg h-10">
+            <div className="flex items-center bg-[var(--surface-container-low)] border border-[var(--border-rule)] px-3 rounded-lg h-10 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/30">
               <span className="text-[12px] text-[var(--text-secondary)] font-mono truncate max-w-[150px]">
                 classleaf.com/{username}/
               </span>

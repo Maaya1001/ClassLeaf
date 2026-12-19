@@ -1,6 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useDialogFocus } from '@/components/states/useDialogFocus';
+import { excerpt, withoutRepeatedTitle } from '@/lib/public/notebook';
+import { stripAllMarkers } from '@/lib/review/markers';
 import Link from 'next/link';
 
 export interface NoteItem {
@@ -58,6 +61,8 @@ export function NotebookNotesView({
   const [notes, setNotes] = useState<NoteItem[]>(initialNotes);
   const [deletingNote, setDeletingNote] = useState<NoteItem | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(deleteDialogRef, Boolean(deletingNote), () => setDeletingNote(null), { closeOnEscape: !isDeleting });
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const publishedCount = notes.filter((n) => n.status === 'published').length;
@@ -102,7 +107,7 @@ export function NotebookNotesView({
             >
               Dashboard
             </Link>
-            <span className="text-[var(--outline-variant)]">/</span>
+            <span aria-hidden="true" className="text-[var(--outline-variant)]">/</span>
             <span className="text-[var(--primary)] font-semibold font-mono">
               {notebook.slug}
             </span>
@@ -206,7 +211,7 @@ export function NotebookNotesView({
               </svg>
             </div>
             <div className="flex flex-col gap-1.5 max-w-md">
-              <h3 className="font-serif font-semibold text-[20px] text-[var(--text-primary)]">
+              <h3 id="delete-note-title" className="font-serif font-semibold text-[20px] text-[var(--text-primary)]">
                 No notes in this notebook yet
               </h3>
               <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
@@ -277,7 +282,7 @@ export function NotebookNotesView({
 
                   {note.content && (
                     <p className="text-[13px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
-                      {note.content.replace(/^#+\s/g, '').substring(0, 140)}...
+                      {excerpt(stripAllMarkers(withoutRepeatedTitle(note.content, note.title)), 140)}
                     </p>
                   )}
                 </div>
@@ -364,7 +369,13 @@ export function NotebookNotesView({
       {/* Delete Confirmation Modal */}
       {deletingNote && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-[var(--surface)] border border-[var(--border-rule)] rounded-2xl p-6 sm:p-7 max-w-md w-full shadow-lg flex flex-col gap-4">
+          <div
+            ref={deleteDialogRef}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-note-title"
+            className="bg-[var(--surface)] border border-[var(--border-rule)] rounded-2xl p-6 sm:p-7 max-w-md w-full shadow-lg flex flex-col gap-4"
+          >
             <div className="flex items-center gap-3 text-[var(--error)]">
               <div className="w-10 h-10 rounded-xl bg-[var(--error-container)] flex items-center justify-center">
                 <svg
@@ -418,12 +429,12 @@ export function NotebookNotesView({
                 type="button"
                 disabled={isDeleting}
                 onClick={handleDeleteDraft}
-                className="h-10 px-4 rounded-xl bg-[var(--error)] hover:opacity-90 text-white text-[14px] font-medium flex items-center justify-center gap-2 transition-opacity cursor-pointer disabled:opacity-50"
+                className="h-10 px-4 rounded-xl bg-[var(--error)] hover:opacity-90 text-[var(--on-error)] text-[14px] font-medium flex items-center justify-center gap-2 transition-opacity cursor-pointer disabled:opacity-50"
               >
                 {isDeleting ? (
                   <>
                     <svg
-                      className="animate-spin h-4 w-4 text-white"
+                      className="animate-spin h-4 w-4 text-[var(--on-error)]"
                       fill="none"
                       viewBox="0 0 24 24"
                     >

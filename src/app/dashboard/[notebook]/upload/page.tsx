@@ -53,8 +53,8 @@ export default async function UploadPage({ params }: UploadPageProps) {
     <div className="min-h-screen bg-[var(--canvas)] text-[var(--text-primary)] flex flex-col justify-between">
       {/* Top Header */}
       <header className="border-b border-[var(--border-rule)] bg-[var(--surface)] sticky top-0 z-40 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/"
               className="flex items-center gap-2.5 text-[var(--primary)] hover:opacity-90"
@@ -76,27 +76,27 @@ export default async function UploadPage({ params }: UploadPageProps) {
                 ClassLeaf
               </span>
             </Link>
-            <span className="text-[var(--outline-variant)] select-none">/</span>
+            <span aria-hidden="true" className="hidden sm:inline text-[var(--outline-variant)] select-none">/</span>
             <Link
               href="/dashboard"
-              className="text-[13px] font-mono font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="hidden sm:inline text-[13px] font-mono font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               @{username}
             </Link>
-            <span className="text-[var(--outline-variant)] select-none">/</span>
+            <span aria-hidden="true" className="hidden sm:inline text-[var(--outline-variant)] select-none">/</span>
             <Link
               href={`/dashboard/${notebook.slug}`}
-              className="text-[13px] font-mono font-semibold text-[var(--primary)] hover:underline truncate max-w-[150px]"
+              className="hidden sm:inline text-[13px] font-mono font-semibold text-[var(--primary)] hover:underline truncate max-w-[150px]"
             >
               {notebook.slug}
             </Link>
-            <span className="text-[var(--outline-variant)] select-none">/</span>
-            <span className="text-[12px] font-mono text-[var(--text-secondary)] uppercase">
+            <span aria-hidden="true" className="hidden sm:inline text-[var(--outline-variant)] select-none">/</span>
+            <span className="hidden sm:inline text-[12px] font-mono text-[var(--text-secondary)] uppercase">
               Upload
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <ThemeToggle />
 
             {/* Sign Out Form */}

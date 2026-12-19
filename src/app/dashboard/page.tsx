@@ -63,7 +63,7 @@ export default async function DashboardPage() {
                 ClassLeaf
               </span>
             </Link>
-            <span className="text-[var(--outline-variant)] select-none">/</span>
+            <span aria-hidden="true" className="text-[var(--outline-variant)] select-none">/</span>
             <span className="text-[13px] font-mono font-medium text-[var(--text-secondary)]">
               @{username}
             </span>

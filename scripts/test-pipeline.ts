@@ -759,23 +759,23 @@ Natural join merges tables with common attribute names.`;
   const origPipelineMode = process.env.PIPELINE_MODE;
   delete process.env.PIPELINE_MODE;
   assert(
-    envSchema.parse({}).PIPELINE_MODE === 'separate' &&
-      getEnv().pipelineMode === 'separate',
-    'PIPELINE_MODE defaults to "separate" when unset'
+    envSchema.parse({}).PIPELINE_MODE === 'combined' &&
+      getEnv().pipelineMode === 'combined',
+    'PIPELINE_MODE defaults to "combined" when unset'
   );
 
   process.env.PIPELINE_MODE = '';
   assert(
-    envSchema.parse({ PIPELINE_MODE: '' }).PIPELINE_MODE === 'separate' &&
-      getEnv().pipelineMode === 'separate',
-    'PIPELINE_MODE defaults to "separate" when empty string'
+    envSchema.parse({ PIPELINE_MODE: '' }).PIPELINE_MODE === 'combined' &&
+      getEnv().pipelineMode === 'combined',
+    'PIPELINE_MODE defaults to "combined" when empty string'
   );
 
-  process.env.PIPELINE_MODE = 'combined';
+  process.env.PIPELINE_MODE = 'separate';
   assert(
-    envSchema.parse({ PIPELINE_MODE: 'combined' }).PIPELINE_MODE === 'combined' &&
-      getEnv().pipelineMode === 'combined',
-    'PIPELINE_MODE accepts "combined"'
+    envSchema.parse({ PIPELINE_MODE: 'separate' }).PIPELINE_MODE === 'separate' &&
+      getEnv().pipelineMode === 'separate',
+    'PIPELINE_MODE accepts "separate"'
   );
 
   assert(

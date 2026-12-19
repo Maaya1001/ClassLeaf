@@ -1,8 +1,16 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { usernameSchema } from '@/lib/validations/auth';
+import { verifyCsrfOrigin } from '@/lib/security';
 
 export async function POST(request: Request) {
+  if (!verifyCsrfOrigin(request)) {
+    return NextResponse.json(
+      { available: false, reason: 'Invalid origin or CSRF check failed' },
+      { status: 403 }
+    );
+  }
+
   try {
     const body = await request.json();
     const result = usernameSchema.safeParse(body?.username);
