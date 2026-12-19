@@ -144,6 +144,57 @@ export type Database = {
           }
         ];
       };
+      note_figures: {
+        Row: {
+          id: string;
+          note_id: string;
+          image_id: string;
+          storage_path: string;
+          caption: string;
+          box: Json;
+          rotation: 0 | 90 | 180 | 270;
+          figure_index: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          note_id: string;
+          image_id: string;
+          storage_path: string;
+          caption?: string;
+          box: Json;
+          rotation?: 0 | 90 | 180 | 270;
+          figure_index: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          note_id?: string;
+          image_id?: string;
+          storage_path?: string;
+          caption?: string;
+          box?: Json;
+          rotation?: 0 | 90 | 180 | 270;
+          figure_index?: number;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "note_figures_note_id_fkey";
+            columns: ["note_id"];
+            isOneToOne: false;
+            referencedRelation: "notes";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "note_figures_image_id_fkey";
+            columns: ["image_id"];
+            isOneToOne: false;
+            referencedRelation: "images";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
       jobs: {
         Row: {
           id: string;

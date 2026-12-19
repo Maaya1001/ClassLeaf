@@ -180,6 +180,17 @@ body {
 /* Wide formulas scroll inside the column instead of widening the page. */
 .note-prose .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25em 0; }
 
+/* Diagram figures cropped from the page photo (Phase 7). Spans, because they sit inside <p>. */
+.note-prose .note-figure { display: block; margin: 0.5rem 0; }
+.note-prose .note-figure img { display: block; max-width: 100%; max-height: 520px; height: auto; border: 1px solid var(--border-rule); border-radius: 8px; background: #fff; }
+.note-prose .note-figure-frame { display: block; position: relative; }
+.note-prose .note-figure-frame img { transform-origin: center; transition: transform 0.2s ease; }
+.note-prose .note-figure-caption { display: block; margin-top: 0.35rem; font-family: var(--font-sans); font-size: 13px; color: var(--text-secondary); }
+.note-prose .note-figure-turn { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: 0.25rem; border-radius: 6px; font-size: 17px; color: var(--primary); background: transparent; cursor: pointer; }
+.note-prose .note-figure-turn:hover { background: var(--surface-container-low); }
+@media (prefers-reduced-motion: reduce) { .note-prose .note-figure-frame img { transition: none; } }
+@media print { .note-prose .note-figure img { max-height: none; break-inside: avoid; } }
+
 /*
  * Long notes (KaTeX makes thousands of elements): let the browser skip layout
  * and paint for blocks that are off screen. Visible blocks render normally;

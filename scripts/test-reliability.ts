@@ -676,6 +676,55 @@ async function runTests() {
     assert(JSON.stringify(localWaits) === JSON.stringify([0, interval, interval * 2]), `Process-wide pacer queues concurrent callers (${localWaits.join(',')})`);
   }
 
+  // ---------------------------------------------------------------------------
+  console.log('\nPhase 7: diagram figures in the combined pipeline');
+  // ---------------------------------------------------------------------------
+  {
+    const FIG_ID = '0b0a8a3e-6f1c-4d2a-9b3e-2f4c5d6e7f80';
+    const runWithFigures = async (store: PipelineDeps['storePageFigures']) => {
+      const db = new MockDb();
+      seedJob(db, 1);
+      const fake = makeFakeGemini();
+      const calls: unknown[] = [];
+      fake.deps.pipelineMode = 'combined';
+      fake.deps.extractAndCleanPage = async () => ({
+        raw_lines: [{ text: 'Kruskal Algo.', uncertainWords: [] }],
+        cleaned_markdown: 'Kruskal Algo.\n\n[[figure:1]]\n\nMin Cost = 21\n\n[[figure:2]]',
+        uncertain_words: [],
+        figures: [
+          { index: 1, box: [100, 100, 500, 900] as [number, number, number, number], caption: 'Graph A to G', rotation: 90 as const },
+          { index: 2, box: [600, 100, 900, 900] as [number, number, number, number], caption: 'Tree', rotation: 0 as const },
+        ],
+        model: 'primary-model',
+      });
+      fake.deps.storePageFigures = async (_sb, params) => {
+        calls.push(params);
+        return store!(_sb, params);
+      };
+      const result = await runPipelineJob({ jobId: JOB_ID, noteId: NOTE_ID, supabase: db.client(), deps: fake.deps });
+      return { db, result, calls };
+    };
+
+    const ok = await runWithFigures(async () => [{ index: 1, id: FIG_ID, caption: 'Graph A to G' }]);
+    const content = String(note(ok.db).content);
+    const stored = (ok.calls[0] ?? {}) as { image?: { id: string }; figures?: unknown[]; noteId?: string };
+    assert(ok.result.status === 'draft_ready', 'A page with diagrams still finishes the draft');
+    assert(stored.image?.id === 'img-1' && stored.figures?.length === 2 && stored.noteId === NOTE_ID, 'Figures are stored for the right page and note');
+    assert(content.includes(`![Graph A to G](/api/figure/${FIG_ID})`), 'The saved figure is linked where the AI marked it');
+    assert(!content.includes('[[figure'), 'A marker whose figure could not be saved is removed');
+    assert(content.indexOf('Kruskal') < content.indexOf('/api/figure/') && content.indexOf('/api/figure/') < content.indexOf('Min Cost'), 'The figure stays in reading order');
+    const flags = (note(ok.db).flags as { word: string }[]) ?? [];
+    assert(!flags.some((f) => /graph|figure|0b0a8a3e/i.test(f.word)), 'Figure captions and ids are not flagged as changed words');
+    const pageResult = pageRows(ok.db)[0].result as { figures?: { id: string }[] };
+    assert(pageResult.figures?.[0]?.id === FIG_ID, 'The page result records its figures');
+
+    const broken = await runWithFigures(async () => {
+      throw new Error('storage down');
+    });
+    const brokenContent = String(note(broken.db).content);
+    assert(broken.result.status === 'draft_ready' && !brokenContent.includes('[[figure') && brokenContent.includes('Min Cost = 21'), 'If saving figures fails, the page is kept without them');
+  }
+
   console.log(`\n======================================================`);
   console.log(`Reliability Test Results: ${passed} passed, ${failed} failed.`);
   console.log(`======================================================\n`);

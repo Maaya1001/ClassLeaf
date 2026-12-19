@@ -11,6 +11,9 @@ export function normalizeForScoring(text: string): string {
   return (
     text
       .replace(/\r/g, '')
+      // diagram figures (Phase 7) are pictures, not transcription
+      .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, ' ')
+      .replace(/\[\[figure:\s*\d+\s*\]\]/gi, ' ')
       // flag markers count as the word they flag
       .replace(/\[\?([^?\n]+?)\?\]/g, '$1')
       // ```cpp → ```

@@ -820,8 +820,8 @@ Natural join merges tables with common attribute names.`;
   assert(
     combinedCall?.config?.responseMimeType === 'application/json' &&
       JSON.stringify(combinedCall?.config?.responseSchema?.required) ===
-        JSON.stringify(['raw_lines', 'cleaned_markdown', 'uncertain_words']),
-    'Combined mode uses Gemini structured JSON schema with exact 3 required fields'
+        JSON.stringify(['raw_lines', 'cleaned_markdown', 'uncertain_words', 'figures']),
+    'Combined mode uses Gemini structured JSON schema with its 4 required fields (figures added in Phase 7)'
   );
   const normalVerify = verifyAndFlag(normalCombined.raw_lines, normalCombined.cleaned_markdown);
   assert(

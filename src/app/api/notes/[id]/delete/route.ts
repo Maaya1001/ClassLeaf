@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { verifyCsrfOrigin } from '@/lib/security';
+import { figurePathsForNote } from '@/lib/figures/paths';
 
 export async function POST(
   request: Request,
@@ -52,10 +53,10 @@ export async function POST(
       .select('storage_path')
       .eq('note_id', noteId);
 
-    if (images && images.length > 0) {
-      const pathsToDelete = images
-        .map((img) => img.storage_path)
-        .filter(Boolean);
+    // Photos plus the diagram crops made from them (Phase 7).
+    const figurePaths = await figurePathsForNote(supabase, noteId);
+    if ((images && images.length > 0) || figurePaths.length > 0) {
+      const pathsToDelete = [...(images ?? []).map((img) => img.storage_path), ...figurePaths].filter(Boolean);
 
       if (pathsToDelete.length > 0) {
         const { error: storageDeleteError } = await supabase.storage

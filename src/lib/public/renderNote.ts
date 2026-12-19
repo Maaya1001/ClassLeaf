@@ -9,6 +9,7 @@ import { toHtml } from 'hast-util-to-html';
 import type { Element, ElementContent, Root, RootContent } from 'hast';
 import { prepareMath } from '@/lib/review/math';
 import { katexOptions, noteSanitizeSchema } from '@/lib/review/markdownConfig';
+import { figureIdFromSrc, figureSrc } from '@/lib/figures/markdown';
 
 /**
  * Renders a published note to an HTML string for the public pages.
@@ -40,8 +41,55 @@ function tweak(nodes: (RootContent | ElementContent)[], headingShift: number): v
     }
 
     if (el.tagName === 'img') {
-      // Notes never embed remote images; show the alt text instead.
       const alt = typeof el.properties?.alt === 'string' ? el.properties.alt : '';
+      // Our own cropped diagrams (exactly /api/figure/<uuid>) are shown; that route
+      // only serves figures of published notes to the public.
+      const figureId = figureIdFromSrc(el.properties?.src);
+      if (figureId) {
+        nodes[i] = {
+          type: 'element',
+          tagName: 'span',
+          properties: { className: ['note-figure'] },
+          children: [
+            {
+              type: 'element',
+              tagName: 'span',
+              properties: { className: ['note-figure-frame'] },
+              children: [
+                {
+                  type: 'element',
+                  tagName: 'img',
+                  properties: { src: figureSrc(figureId), alt: alt || 'Diagram', loading: 'lazy', decoding: 'async' },
+                  children: [],
+                },
+              ],
+            },
+            {
+              type: 'element',
+              tagName: 'span',
+              properties: { className: ['note-figure-caption'] },
+              children: [
+                ...(alt ? [{ type: 'text' as const, value: alt }] : []),
+                // Readers can turn a sideways diagram in their own view (FigureTurns). Not saved.
+                ...(['left', 'right'] as const).map((dir) => ({
+                  type: 'element' as const,
+                  tagName: 'button',
+                  properties: {
+                    type: 'button',
+                    className: ['note-figure-turn', 'no-print'],
+                    dataTurn: dir,
+                    ariaLabel: dir === 'left' ? 'Turn diagram counter-clockwise' : 'Turn diagram clockwise',
+                    title: dir === 'left' ? 'Turn left' : 'Turn right',
+                  },
+                  children: [{ type: 'text' as const, value: dir === 'left' ? '↺' : '↻' }],
+                })),
+              ],
+            },
+          ],
+        };
+        continue;
+      }
+      // Notes never embed remote images; show the alt text instead.
       nodes[i] = {
         type: 'element',
         tagName: 'span',

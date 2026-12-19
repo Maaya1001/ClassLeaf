@@ -6,7 +6,9 @@ import { preprocessImage } from '@/lib/pipeline/preprocess';
 import { assessImageQuality } from '@/lib/pipeline/qualityGate';
 import { extractText, extractedLineSchema, ExtractedLine } from '@/lib/pipeline/extract';
 import { cleanAndStructure } from '@/lib/pipeline/clean';
-import { extractAndCleanPage } from '@/lib/pipeline/combined';
+import { extractAndCleanPage, type PageFigure } from '@/lib/pipeline/combined';
+import { storePageFigures } from '@/lib/figures/store';
+import { linkFigureMarkers } from '@/lib/figures/markdown';
 import { verifyAndFlag } from '@/lib/pipeline/verify';
 import { repairMarkers } from '@/lib/review/markers';
 import {
@@ -38,6 +40,7 @@ export interface PipelineDeps {
   extractAndCleanPage?: typeof extractAndCleanPage;
   preprocessImage?: typeof preprocessImage;
   assessImageQuality?: typeof assessImageQuality;
+  storePageFigures?: typeof storePageFigures;
   pacer?: GeminiCallPacer;
   now?: () => number;
   pipelineMode?: 'separate' | 'combined';
@@ -89,6 +92,8 @@ export const pageResultSchema = z.object({
   raw_lines: z.array(extractedLineSchema),
   markdown: z.string(),
   uncertain_words: z.array(z.string()),
+  /** Diagram figures cropped from this page (Phase 7); markdown links them. */
+  figures: z.array(z.object({ id: z.string(), caption: z.string() })).optional(),
 });
 
 export type PageResultPayload = z.infer<typeof pageResultSchema>;
@@ -432,6 +437,7 @@ export async function runPipelineJob({
   const runExtractAndCleanPage = deps.extractAndCleanPage ?? extractAndCleanPage;
   const runPreprocessImage = deps.preprocessImage ?? preprocessImage;
   const runAssessImageQuality = deps.assessImageQuality ?? assessImageQuality;
+  const runStorePageFigures = deps.storePageFigures ?? storePageFigures;
   const pacer = deps.pacer ?? createSharedGeminiPacer(env.geminiMinIntervalMs);
   const waitForGeminiSlot = () => pacer.waitForSlot();
 
@@ -631,7 +637,7 @@ export async function runPipelineJob({
     const processPage = async (
       buffer: Buffer,
       pageNum: number
-    ): Promise<PageResultPayload> => {
+    ): Promise<PageResultPayload & { pendingFigures?: PageFigure[] }> => {
       const onRetry = async (nextAttempt: number, _delayMs: number, reason: string) => {
         console.log(`[DEBUG:PIPELINE] [Page ${pageNum}] Retry #${nextAttempt}: ${reason}`);
         await appendAndSyncLog('reading_handwriting', `Page ${pageNum} (attempt ${nextAttempt}): ${reason}`);
@@ -666,6 +672,7 @@ export async function runPipelineJob({
           raw_lines: combinedResult.raw_lines,
           markdown: combinedResult.cleaned_markdown,
           uncertain_words: combinedResult.uncertain_words,
+          pendingFigures: combinedResult.figures,
         };
       }
 
@@ -767,7 +774,32 @@ export async function runPipelineJob({
           buffer = (await runPreprocessImage(raw)).buffer;
         }
 
-        const result = await processPage(buffer, pageNum);
+        const { pendingFigures = [], ...result } = await processPage(buffer, pageNum);
+
+        // Phase 7: crop the page's drawings and link them where the AI marked them.
+        // Never fails the page; markers without a saved figure are removed.
+        let linked: Awaited<ReturnType<typeof storePageFigures>> = [];
+        const pageImage = imagesById.get(page.image_id);
+        if (pendingFigures.length > 0 && pageImage) {
+          try {
+            linked = await runStorePageFigures(supabase, {
+              noteId,
+              image: pageImage,
+              page: buffer,
+              figures: pendingFigures,
+            });
+          } catch (figErr) {
+            console.warn(`[DEBUG:PIPELINE] [Page ${pageNum}] Figures skipped:`, figErr);
+          }
+        }
+        result.markdown = linkFigureMarkers(result.markdown, linked);
+        if (linked.length > 0) {
+          result.figures = linked.map((f) => ({ id: f.id, caption: f.caption }));
+          await appendAndSyncLog(
+            'reading_handwriting',
+            `Page ${pageNum}: ${linked.length} diagram${linked.length === 1 ? '' : 's'} cropped into the note.`
+          );
+        }
 
         const { error: saveError } = await supabase
           .from('job_pages')

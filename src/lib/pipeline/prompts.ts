@@ -95,13 +95,23 @@ CRITICAL RULES:
    - Use Markdown headings (#, ##, ###), bullet/numbered lists, Markdown tables where tabular data is clear, blockquotes (>) for definitions/theorems, and LaTeX inline math \\(...\\) or code blocks for equations.
    - Do NOT summarize or omit lecture content, and do not add any.
 3. uncertain_words: Include a flat array containing EVERY word on the page you were unsure about.
-4. Output MUST be a valid JSON object containing ONLY these three keys: "raw_lines", "cleaned_markdown", and "uncertain_words".`;
+4. figures: one entry for every DRAWING on the page: a graph or tree of nodes and edges, a flowchart, a circuit, a plotted chart or a labelled sketch.
+   - A TABLE is never a drawing, even with ruled lines or boxes (e.g. a parsing table, truth table, cost matrix): always transcribe it as text / a Markdown table and add no figure for it.
+   - box_2d: [ymin, xmin, ymax, xmax] of the whole drawing on this image as given, each an integer from 0 to 1000 (0, 0 is the top-left corner). Include all of the drawing's labels, edge weights and arrows, and nothing else.
+   - caption: a short plain description of what is drawn, using only names that appear in the drawing (e.g. "Graph with vertices A to G and weighted edges"). No new facts.
+   - text_up: the edge of the image ("top", "right", "bottom" or "left") that the tops of the letters in the drawing point to. The photo may be sideways: if lines of writing run down the image with letter tops facing the right edge, text_up is "right".
+   - In cleaned_markdown, put the marker [[figure:N]] on its own line where the drawing appears (N = 1 for the first entry, 2 for the second, ...).
+   - Short labels inside a drawing (node names, single letters, edge weights, numbers) are part of the picture: leave them out of raw_lines and cleaned_markdown.
+   - Words and phrases inside a drawing (e.g. the steps of a flowchart: "Source program", "LEX", "Tokens") ARE still transcribed: write them in raw_lines and, right after the [[figure:N]] marker in cleaned_markdown, as lines in their drawn order (keeping arrows such as ↓ or →).
+   - Ordinary written lines are NOT drawings, even when they hold numbers: text, tables, matrices, sums, lists and paths written as a line ("1 → 2 → 4") are transcribed as text. If the page has no drawing, figures is [].
+5. Output MUST be a valid JSON object containing ONLY these four keys: "raw_lines", "cleaned_markdown", "uncertain_words" and "figures".`;
 
 export function buildCombinedUserPrompt(sessionTitle?: string): string {
   return `Transcribe and format this handwritten notebook page${
     sessionTitle ? ` from lecture "${sessionTitle}"` : ''
-  } into the required 3-field JSON object ("raw_lines", "cleaned_markdown", "uncertain_words").
+  } into the required 4-field JSON object ("raw_lines", "cleaned_markdown", "uncertain_words", "figures").
 Remember:
 - Keep raw_lines faithful to the handwriting with NO silent guesses; mark unclear words as [?word?]. Ignore faint show-through writing from the back of the page. Write ε as ε, never "e".
-- In cleaned_markdown, format only: add no headings or words that are not on the page, keep every line and list item, fix only clear prose spelling slips, never change numbers, formulas, symbols, code or technical terms, and keep all [?word?] markers intact.`;
+- In cleaned_markdown, format only: add no headings or words that are not on the page, keep every line and list item, fix only clear prose spelling slips, never change numbers, formulas, symbols, code or technical terms, and keep all [?word?] markers intact.
+- For each drawing (graph, tree, flowchart, chart, sketch), add a figures entry with its box_2d and put [[figure:N]] where it appears; written lines, tables and matrices stay text.`;
 }
