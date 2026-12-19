@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useTransition } from 'react';
+import React, { useState, useRef, useEffect, useTransition, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   MAX_IMAGES_PER_UPLOAD,
@@ -8,12 +8,22 @@ import {
   STAGES_ORDER,
 } from '@/lib/constants/upload';
 import { validateImageFile } from '@/lib/validations/upload';
+import { checkPhotoClarity, clarityMessage, type ClarityProblem } from '@/lib/upload/clarity';
+import { currentDeviceHints, isMobileDevice } from '@/lib/upload/device';
 
 interface SelectedImage {
   id: string;
   file: File;
   previewUrl: string;
   name: string;
+  /** 'checking' while the clarity check runs; a problem until retaken or kept. */
+  clarity?: 'checking' | ClarityProblem | null;
+}
+
+// Phone or tablet? Read once in the browser; the server render shows no camera button.
+const noSubscribe = () => () => {};
+function useIsMobileDevice(): boolean {
+  return useSyncExternalStore(noSubscribe, () => isMobileDevice(currentDeviceHints()), () => false);
 }
 
 interface UploadManuscriptProps {
@@ -53,6 +63,9 @@ export function UploadManuscript({
   );
   const [images, setImages] = useState<SelectedImage[]>([]);
   const [clientError, setClientError] = useState<string | null>(null);
+  const isMobile = useIsMobileDevice();
+  // The page being retaken: its new photo goes into the same place.
+  const retakeIdRef = useRef<string | null>(null);
 
   // Job processing states
   const [isSubmitting, startSubmit] = useTransition();
@@ -82,11 +95,49 @@ export function UploadManuscript({
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
   // Handle adding new files
+  const runClarityCheck = (added: SelectedImage[]) => {
+    for (const img of added) {
+      void checkPhotoClarity(img.file).then((result) => {
+        setImages((prev) =>
+          prev.map((p) => (p.id === img.id ? { ...p, clarity: result && !result.ok ? result.problem : null } : p))
+        );
+      });
+    }
+  };
+
   const handleFilesAdded = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setClientError(null);
 
     const incoming = Array.from(files);
+    const retakeId = retakeIdRef.current;
+    retakeIdRef.current = null;
+    const replacing = retakeId !== null && images.some((img) => img.id === retakeId);
+
+    if (replacing) {
+      const f = incoming[0];
+      const validation = validateImageFile(f);
+      if (!validation.valid) {
+        setClientError(validation.error || 'Invalid file selected.');
+        return;
+      }
+      const fresh: SelectedImage = {
+        id: `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        file: f,
+        previewUrl: URL.createObjectURL(f),
+        name: f.name,
+        clarity: 'checking',
+      };
+      setImages((prev) =>
+        prev.map((img) => {
+          if (img.id !== retakeId) return img;
+          URL.revokeObjectURL(img.previewUrl);
+          return fresh;
+        })
+      );
+      runClarityCheck([fresh]);
+      return;
+    }
 
     if (images.length + incoming.length > MAX_IMAGES_PER_UPLOAD) {
       setClientError(
@@ -108,11 +159,28 @@ export function UploadManuscript({
         file: f,
         previewUrl: URL.createObjectURL(f),
         name: f.name,
+        clarity: 'checking',
       });
     }
 
     setImages((prev) => [...prev, ...validated]);
+    runClarityCheck(validated);
   };
+
+  /** Opens the camera (phone) or file picker (computer) to replace one page. */
+  const retakeImage = (id: string) => {
+    retakeIdRef.current = id;
+    (isMobile ? cameraInputRef : fileInputRef).current?.click();
+  };
+
+  const keepImage = (id: string) => {
+    setImages((prev) => prev.map((img) => (img.id === id ? { ...img, clarity: null } : img)));
+  };
+
+  const pendingChecks = images.some((img) => img.clarity === 'checking');
+  const unclear = images
+    .map((img, idx) => ({ img, idx }))
+    .filter(({ img }) => img.clarity && img.clarity !== 'checking');
 
   const removeImage = (indexToRemove: number) => {
     setImages((prev) => {
@@ -136,12 +204,16 @@ export function UploadManuscript({
     });
   };
 
-  // Clean up object URLs on unmount
+  // Clean up object URLs on unmount (only then: the previews are still on screen before that).
+  const imagesRef = useRef(images);
+  useEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
   useEffect(() => {
     return () => {
-      images.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+      imagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl));
     };
-  }, [images]);
+  }, []);
 
   // Stops the processing re-trigger loop when the component unmounts
   const processingLoopActiveRef = useRef(true);
@@ -213,6 +285,10 @@ export function UploadManuscript({
     }
     if (images.length === 0) {
       setClientError('Please add at least one photo of your notes.');
+      return;
+    }
+    if (pendingChecks || unclear.length > 0) {
+      setClientError('Retake or keep the photos marked as unclear first.');
       return;
     }
 
@@ -322,7 +398,10 @@ export function UploadManuscript({
         ref={fileInputRef}
         multiple
         accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-        onChange={(e) => handleFilesAdded(e.target.files)}
+        onChange={(e) => {
+          handleFilesAdded(e.target.files);
+          e.target.value = '';
+        }}
         className="hidden"
       />
       <input
@@ -330,7 +409,10 @@ export function UploadManuscript({
         ref={cameraInputRef}
         capture="environment"
         accept="image/*"
-        onChange={(e) => handleFilesAdded(e.target.files)}
+        onChange={(e) => {
+          handleFilesAdded(e.target.files);
+          e.target.value = '';
+        }}
         className="hidden"
       />
 
@@ -420,12 +502,16 @@ export function UploadManuscript({
                 Place lecture pages flat
               </p>
               <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                Take photos in good lighting or upload from files. Supports JPEG, PNG, WEBP, and HEIC up to 10 MB per image.
+                {isMobile
+                  ? 'Take photos in good lighting or choose them from your gallery.'
+                  : 'Drag photos here or choose them from your computer.'}{' '}
+                Supports JPEG, PNG, WEBP, and HEIC up to 10 MB per image.
               </p>
             </div>
 
             {/* Upload Buttons */}
             <div className="flex flex-col sm:flex-row gap-3 w-full max-w-xs pt-2">
+              {isMobile && (
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
@@ -436,6 +522,7 @@ export function UploadManuscript({
                 </svg>
                 <span>Take photo</span>
               </button>
+              )}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -444,7 +531,7 @@ export function UploadManuscript({
                 <svg className="w-4 h-4 text-[var(--text-secondary)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                 </svg>
-                <span>From library</span>
+                <span>{isMobile ? 'From gallery' : 'Choose files'}</span>
               </button>
             </div>
           </div>
@@ -458,6 +545,35 @@ export function UploadManuscript({
                 </span>
                 <span>Use arrows to reorder pages</span>
               </div>
+
+              {unclear.length > 0 && (
+                <div role="alert" className="flex flex-col gap-3 rounded-xl border border-[var(--status-flagged-border)] bg-[var(--status-flagged-bg)] p-4 text-[var(--text-primary)]">
+                  {unclear.map(({ img, idx }) => (
+                    <div key={img.id} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-[13px] leading-relaxed">
+                        <span className="font-semibold">Page {idx + 1}</span>{' '}
+                        {clarityMessage(img.clarity as ClarityProblem)}
+                      </p>
+                      <div className="flex shrink-0 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => retakeImage(img.id)}
+                          className="h-11 rounded-lg bg-[var(--primary-container)] px-4 text-[13px] font-medium text-white hover:bg-[var(--primary-hover)] cursor-pointer"
+                        >
+                          {isMobile ? 'Retake photo' : 'Choose another'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => keepImage(img.id)}
+                          className="h-11 rounded-lg border border-[var(--border-rule)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-container)] cursor-pointer"
+                        >
+                          Keep anyway
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="flex gap-4 overflow-x-auto pb-3 pt-1">
                 {images.map((img, idx) => (
@@ -478,6 +594,12 @@ export function UploadManuscript({
                       <span className="absolute top-1.5 left-1.5 bg-[var(--surface)]/90 backdrop-blur-xs text-[var(--text-primary)] text-[10px] font-semibold px-1.5 py-0.5 rounded shadow-xs">
                         p. {idx + 1}
                       </span>
+
+                      {img.clarity && (
+                        <span className="absolute bottom-1.5 left-1.5 right-1.5 rounded bg-[var(--surface)]/90 px-1.5 py-0.5 text-center text-[10px] font-semibold text-[var(--text-primary)] shadow-xs">
+                          {img.clarity === 'checking' ? 'Checking…' : 'Unclear'}
+                        </span>
+                      )}
 
                       {/* Remove Button */}
                       <button
@@ -523,7 +645,7 @@ export function UploadManuscript({
                 {images.length < MAX_IMAGES_PER_UPLOAD && (
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => (isMobile ? cameraInputRef : fileInputRef).current?.click()}
                     className="shrink-0 w-32 h-[196px] rounded-xl border border-dashed border-[var(--border-rule)] bg-[var(--surface-container-low)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--primary)] hover:border-[var(--primary)] transition-colors p-3 text-center cursor-pointer"
                   >
                     <div className="w-8 h-8 rounded-full bg-[var(--surface)] flex items-center justify-center shadow-xs">
@@ -531,7 +653,7 @@ export function UploadManuscript({
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                       </svg>
                     </div>
-                    <span className="text-[12px] font-medium">Add page</span>
+                    <span className="text-[12px] font-medium">{isMobile ? 'Take next page' : 'Add page'}</span>
                     <span className="text-[10px] text-[var(--outline)]">Max {MAX_IMAGES_PER_UPLOAD}</span>
                   </button>
                 )}
@@ -542,7 +664,7 @@ export function UploadManuscript({
           {/* Submit Action CTA */}
           <button
             type="button"
-            disabled={isSubmitting || images.length === 0}
+            disabled={isSubmitting || images.length === 0 || pendingChecks || unclear.length > 0}
             onClick={handleUploadSubmit}
             className="w-full h-12 rounded-xl bg-[var(--primary-container)] hover:bg-[var(--primary-hover)] text-white text-[15px] font-medium flex items-center justify-center gap-2 shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >

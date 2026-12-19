@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "npx tsx scripts/test-validations.ts && npx tsx scripts/test-pipeline.ts && npx tsx scripts/test-reliability.ts && npx tsx scripts/test-review.ts && npx tsx scripts/test-public.ts && npx tsx scripts/test-eval.ts && npx tsx scripts/test-figures.ts",
+    "test": "npx tsx scripts/test-validations.ts && npx tsx scripts/test-pipeline.ts && npx tsx scripts/test-reliability.ts && npx tsx scripts/test-review.ts && npx tsx scripts/test-public.ts && npx tsx scripts/test-eval.ts && npx tsx scripts/test-figures.ts && npx tsx scripts/test-clarity.ts",
     "eval": "npx tsx scripts/eval.ts"
   },
   "dependencies": {
