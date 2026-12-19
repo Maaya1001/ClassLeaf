@@ -1,5 +1,6 @@
 'use client';
 
+import { PUBLIC_SITE_HOST } from '@/lib/constants/public';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
@@ -9,7 +10,7 @@ export default function LandingPage() {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
-    navigator.clipboard.writeText('https://classleaf.com/alice/phys-204');
+    navigator.clipboard.writeText(`https://${PUBLIC_SITE_HOST}/alice/phys-204`);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -282,7 +283,7 @@ export default function LandingPage() {
                   Publish & share
                 </h4>
                 <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
-                  Classmates read published notes at <code className="text-[var(--primary)] font-mono text-[13px]">classleaf.com/username/project</code> without requiring login or app downloads.
+                  Classmates read published notes at <code className="text-[var(--primary)] font-mono text-[13px]">{PUBLIC_SITE_HOST}/username/project</code> without requiring login or app downloads.
                 </p>
               </div>
             </div>

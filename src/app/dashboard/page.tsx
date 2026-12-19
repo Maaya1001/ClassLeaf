@@ -1,3 +1,4 @@
+import { PUBLIC_SITE_HOST } from '@/lib/constants/public';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { NotebookList } from '@/components/dashboard/NotebookList';
@@ -130,7 +131,7 @@ export default async function DashboardPage() {
                 Public URL
               </span>
               <span className="text-[13px] font-mono text-[var(--primary)] font-medium">
-                classleaf.com/{username}
+                {PUBLIC_SITE_HOST}/{username}
               </span>
             </div>
           </div>
