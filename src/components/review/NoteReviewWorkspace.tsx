@@ -845,7 +845,7 @@ export function NoteReviewWorkspace({
                 type="button"
                 onClick={requestPublish}
                 disabled={isPending}
-                className="h-11 flex-1 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-container)] text-[var(--on-primary)] text-[14px] font-medium flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-60"
+                className="h-11 flex-1 rounded-xl bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] text-[14px] font-medium flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-60"
               >
                 <Icon d={ICONS.publish} className="w-4.5 h-4.5" />
                 {isPending && !dialog ? 'Working…' : 'Publish note'}

@@ -34,7 +34,7 @@ export const envSchema = z.object({
   ),
   PIPELINE_MODE: z.preprocess(
     (val) => (val === '' || val === undefined || val === null ? undefined : val),
-    z.enum(['separate', 'combined']).default('separate')
+    z.enum(['separate', 'combined']).default('combined')
   ),
 
   // Rolling 24h page caps (server-only)
@@ -211,7 +211,7 @@ export function getEnv(): {
       : 6500;
   const rawPipelineMode = getVar('PIPELINE_MODE');
   const pipelineMode: 'separate' | 'combined' =
-    rawPipelineMode === 'combined' ? 'combined' : 'separate';
+    rawPipelineMode === 'separate' ? 'separate' : 'combined';
   const parsePositiveInt = (name: string, fallback: number) => {
     const raw = getVar(name);
     const parsed = raw !== undefined && raw !== '' ? Number(raw) : NaN;

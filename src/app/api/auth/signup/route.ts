@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { signUpSchema } from '@/lib/validations/auth';
 import { verifyCsrfOrigin } from '@/lib/security';
+import { getEnv } from '@/lib/env';
 
 export async function POST(request: Request) {
   if (!verifyCsrfOrigin(request)) {
@@ -55,6 +56,8 @@ export async function POST(request: Request) {
         data: {
           username,
         },
+        // Where the confirmation email link lands (only used when email confirmation is on).
+        emailRedirectTo: `${getEnv().siteUrl}/auth/confirm?next=/dashboard`,
       },
     });
 
@@ -79,6 +82,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         message: 'Account created successfully',
+        needsConfirmation: !authData.session,
         user: {
           id: authData.user?.id,
           email: authData.user?.email,

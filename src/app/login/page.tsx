@@ -7,7 +7,11 @@ export const metadata = {
   description: 'Log in to your ClassLeaf notebooks.',
 };
 
-export default function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ confirm?: string }> }) {
+  const { confirm } = await searchParams;
+  // The email link confirms the address even when it can't sign you in here
+  // (for example, when it was opened on a different device).
+  const notice = confirm === 'failed' ? 'If you just confirmed your email, sign in below to continue.' : undefined;
   return (
     <div className="min-h-screen flex flex-col justify-between p-4 sm:p-6 lg:p-8 bg-[var(--canvas)] text-[var(--text-primary)]">
       <header className="max-w-6xl mx-auto w-full flex items-center justify-between py-2">
@@ -61,7 +65,7 @@ export default function LoginPage() {
 
           {/* Right Column (Form Card) */}
           <div className="w-full lg:col-span-6 flex justify-center">
-            <AuthForm initialMode="login" />
+            <AuthForm initialMode="login" notice={notice} />
           </div>
         </div>
       </main>

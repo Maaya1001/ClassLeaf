@@ -17,6 +17,7 @@ import {
 } from '../src/lib/pipeline/orchestrator';
 import { getEnv } from '../src/lib/env';
 import { loadEnvConfig } from '@next/env';
+import { tokenizeForScoring } from './eval-text';
 
 /**
  * Loads .env / .env.local (same precedence as `next dev`) when GEMINI_API_KEY is
@@ -53,9 +54,10 @@ function withEvalRetry<T>(
 
 type EvalMode = 'separate' | 'combined' | 'both';
 
-function parseCliArgs(argv: string[]): { targetDir: string; mode: EvalMode } {
+function parseCliArgs(argv: string[]): { targetDir: string; mode: EvalMode; label: string } {
   let targetDir = path.join(process.cwd(), 'eval-data');
   let mode: EvalMode = 'separate';
+  let label = '';
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -74,24 +76,23 @@ function parseCliArgs(argv: string[]): { targetDir: string; mode: EvalMode } {
       } else {
         throw new Error(`Invalid --mode "${m}". Use separate, combined, or both.`);
       }
+    } else if (arg === '--label' && argv[i + 1]) {
+      label = argv[i + 1].replace(/[^a-z0-9_-]/gi, '');
+      i++;
     } else if (!arg.startsWith('-')) {
       targetDir = path.resolve(arg);
     }
   }
 
-  return { targetDir, mode };
+  return { targetDir, mode, label };
 }
 
 /**
  * Tokenizes text into word array for word error rate (WER) comparison.
  */
 function tokenizeWords(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/\[\?([^?]+)\?\]/g, '$1')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 0);
+  // Markdown/LaTeX formatting is stripped first so only the words are scored.
+  return tokenizeForScoring(text);
 }
 
 /**
@@ -211,6 +212,10 @@ interface ModePhotoMetrics {
   qualityPassed: boolean;
   blurScore: number;
   durationMs: number;
+  /** Final cleaned markdown, saved so error types can be analysed afterwards. */
+  output: string;
+  /** Raw transcription before cleanup, to tell reading errors from editing errors. */
+  raw: string;
 }
 
 function createMeteredClient(
@@ -246,6 +251,9 @@ function printMissingInstructions(targetDir: string) {
 
 function summarizeMode(mode: 'separate' | 'combined', rows: ModePhotoMetrics[]) {
   const count = rows.length;
+  const totalWords = rows.reduce((s, r) => s + r.expectedWordCount, 0);
+  const totalDistance = rows.reduce((s, r) => s + r.wordDistance, 0);
+  const overallAccuracy = totalWords > 0 ? Math.max(0, (1 - totalDistance / totalWords) * 100) : 0;
   const avgAccuracy = count > 0 ? rows.reduce((s, r) => s + r.accuracy, 0) / count : 0;
   const totalFlagged = rows.reduce((s, r) => s + r.flaggedWords, 0);
   const totalSilentChanges = rows.reduce((s, r) => s + r.silentChanges, 0);
@@ -256,6 +264,9 @@ function summarizeMode(mode: 'separate' | 'combined', rows: ModePhotoMetrics[]) 
     mode,
     samples: count,
     averageAccuracyPct: Number(avgAccuracy.toFixed(2)),
+    /** All words pooled: 1 - (total word edits / total expected words). */
+    overallWordAccuracyPct: Number(overallAccuracy.toFixed(2)),
+    totalExpectedWords: totalWords,
     totalFlaggedWords: totalFlagged,
     totalSilentChanges,
     totalRequests,
@@ -265,7 +276,7 @@ function summarizeMode(mode: 'separate' | 'combined', rows: ModePhotoMetrics[]) 
 
 async function runEvaluation() {
   ensureEvalEnvLoaded();
-  const { targetDir, mode } = parseCliArgs(process.argv.slice(2));
+  const { targetDir, mode, label } = parseCliArgs(process.argv.slice(2));
 
   console.log('\n=================================================================');
   console.log('ClassLeaf OCR Extraction & Mode Comparison Script');
@@ -405,6 +416,8 @@ async function runEvaluation() {
           qualityPassed: quality.passed,
           blurScore: quality.blurScore,
           durationMs,
+          output: finalMarkdown,
+          raw: rawLines.map((l) => l.text).join('\n'),
         });
 
         console.log(
@@ -455,6 +468,7 @@ async function runEvaluation() {
       Mode: s.mode,
       Samples: s.samples,
       'Avg Accuracy (%)': `${s.averageAccuracyPct}%`,
+      'Overall Word Accuracy (%)': `${s.overallWordAccuracyPct}%`,
       'Flagged Words': s.totalFlaggedWords,
       'Silent Changes': s.totalSilentChanges,
       'Gemini Requests': s.totalRequests,
@@ -462,7 +476,7 @@ async function runEvaluation() {
     }))
   );
 
-  const reportPath = path.join(targetDir, 'eval-report.json');
+  const reportPath = path.join(targetDir, label ? `eval-report-${label}.json` : 'eval-report.json');
   fs.writeFileSync(
     reportPath,
     JSON.stringify(

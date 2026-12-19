@@ -18,11 +18,12 @@
     --on-primary: #FFFFFF;
     --secondary-container: #E6DFD4;
     --on-secondary-container: #67625A;
-    --outline: #6F7978;
+    --outline: #66706F;
     --outline-variant: #BFC8C7;
     --error: #BA1A1A;
     --error-container: #FFDAD6;
     --on-error-container: #93000A;
+    --on-error: #FFFFFF;
 
     --status-draft-bg: #F0ECE1;
     --status-draft-text: #6B665E;
@@ -44,18 +45,19 @@
     --surface-container-highest: #3E3C38;
     --border-rule: #383632;
     --text-primary: #F5F2EB;
-    --text-secondary: #9E998F;
-    --primary: #428E89;
+    --text-secondary: #A8A398;
+    --primary: #5AA6A0;
     --primary-container: #2F6F6B;
     --primary-hover: #377773;
-    --on-primary: #FFFFFF;
+    --on-primary: #10201F;
     --secondary-container: #3A3833;
     --on-secondary-container: #CDC5BC;
-    --outline: #8E8980;
+    --outline: #9C978D;
     --outline-variant: #4A463F;
     --error: #FFB4AB;
     --error-container: #93000A;
     --on-error-container: #FFDAD6;
+    --on-error: #690005;
 
     --status-draft-bg: #2C2B27;
     --status-draft-text: #9E998F;
@@ -98,6 +100,7 @@
   --color-error: var(--error);
   --color-error-container: var(--error-container);
   --color-on-error-container: var(--on-error-container);
+  --color-on-error: var(--on-error);
 
   --color-status-draft-bg: var(--status-draft-bg);
   --color-status-draft-text: var(--status-draft-text);
@@ -195,4 +198,10 @@ body {
   --primary: #5AA6A0;
   --primary-hover: #6BB4AE;
   --on-primary: #10201F;
+}
+
+/* Visible keyboard focus everywhere (mouse clicks don't show it). */
+:where(a, button, input, select, textarea, summary, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
