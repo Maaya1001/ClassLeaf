@@ -1,4 +1,5 @@
 import { ExtractedLine } from '@/lib/pipeline/extract';
+import { stripFigures } from '@/lib/figures/markdown';
 
 export interface NoteFlag {
   word: string;
@@ -157,7 +158,8 @@ export function verifyAndFlag(
   // List markers ("1.", "2)", "-") are also stripped on both sides so converting
   // between bullet and numbered lists is not reported as a changed number.
   const listMarker = /^\s*(?:[-*+]|\d+[.)])\s+/gm;
-  const markdownForComparison = cleanedMarkdown
+  // Figure lines (caption + id) are not transcription and are never compared.
+  const markdownForComparison = stripFigures(cleanedMarkdown)
     .replace(/\\[a-zA-Z]+/g, ' ')
     .replace(listMarker, '');
 

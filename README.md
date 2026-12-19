@@ -118,9 +118,10 @@ supabase/migrations/20261115000000_phase1_foundation.up.sql
 supabase/migrations/20261115010000_phase2_upload.up.sql
 supabase/migrations/20261204000000_phase3_pipeline_reliability.up.sql
 supabase/migrations/20261207000000_phase5_public_notes.up.sql
+supabase/migrations/20261220000000_phase7_note_figures.up.sql
 ```
 Then check:
-- **Table Editor:** `profiles`, `notebooks`, `notes`, `images`, `jobs`, `job_pages` and `gemini_rate_limiter` exist, each marked "RLS enabled".
+- **Table Editor:** `profiles`, `notebooks`, `notes`, `images`, `jobs`, `job_pages`, `gemini_rate_limiter` and `note_figures` exist, each marked "RLS enabled".
 - **Storage:** a bucket named `note-images` exists and is **Private**.
 
 ### 3. Create the Vercel project
@@ -206,6 +207,19 @@ npm run eval -- --from eval-report-x.json   # re-score saved reports, no Gemini 
 Typical workflow for a prompt change: edit `src/lib/pipeline/prompts.ts`, run `npm run eval`, and keep the change only if it passes. Save a new baseline once you're happy with it.
 
 ---
+
+---
+
+## Diagram Figures
+
+When a page has a drawing (a graph, tree, flowchart, chart or sketch), the AI returns its position along with the text. The pipeline crops it from the page photo and places it in the note where it was drawn, as `![caption](/api/figure/<id>)`. It uses no extra Gemini requests.
+
+- **Storage:** crops are saved next to the page photo in the private `note-images` bucket (`<owner>/<note>/figures/<id>.jpg`). The `note_figures` table records each one.
+- **Access:** `/api/figure/<id>` serves a figure to anyone only when its note is published, and to the signed-in owner while it's a draft. Any other image in a note is shown as its alt text only.
+- **Review page:** each figure has **↺ / ↻** (a quarter turn either way, re-cut from the original photo, for sideways pages the AI misread) and **Remove figure** (takes it out of the note; save the draft to keep it).
+- **Public pages:** readers get **↺ / ↻** under each figure too. These turn it in that reader's view only; nothing is saved, and they're hidden when printing.
+- **Accuracy test:** figures and their captions are ignored when scoring.
+- **Deleting a note** removes its figure files too.
 
 ---
 

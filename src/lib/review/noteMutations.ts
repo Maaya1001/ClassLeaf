@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/supabase/types';
 import { findMarkers, flagsFromMarkers, repairMarkers, stripAllMarkers } from '@/lib/review/markers';
 import { pickUniqueSlug, slugifyTitle } from '@/lib/public/slug';
+import { figurePathsForNote } from '@/lib/figures/paths';
 import {
   firstIssue,
   noteIdSchema,
@@ -266,7 +267,11 @@ export async function deleteNote(supabase: Client, rawInput: unknown): Promise<M
     .select('storage_path')
     .eq('note_id', auth.note.id);
 
-  const paths = (images ?? []).map((img) => img.storage_path).filter(Boolean);
+  // Photos plus the diagram crops made from them (Phase 7).
+  const paths = [
+    ...(images ?? []).map((img) => img.storage_path).filter(Boolean),
+    ...(await figurePathsForNote(supabase, auth.note.id)),
+  ];
   if (paths.length > 0) {
     const { error: storageError } = await supabase.storage.from('note-images').remove(paths);
     if (storageError) console.warn('[REVIEW] Photo cleanup warning:', storageError.message);

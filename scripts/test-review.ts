@@ -50,7 +50,7 @@ type Row = Record<string, unknown>;
 class FakeSupabase {
   userId: string | null = null;
   removedPaths: string[] = [];
-  tables: Record<string, Row[]> = { profiles: [], notebooks: [], notes: [], images: [] };
+  tables: Record<string, Row[]> = { profiles: [], notebooks: [], notes: [], images: [], note_figures: [] };
 
   private ownsNotebook(notebookId: unknown) {
     return this.tables.notebooks.some((nb) => nb.id === notebookId && nb.owner_id === this.userId);
@@ -64,7 +64,7 @@ class FakeSupabase {
         this.tables.notes.some((n) => n.notebook_id === row.id && n.status === 'published')
       );
     }
-    if (table === 'images') {
+    if (table === 'images' || table === 'note_figures') {
       const note = this.tables.notes.find((n) => n.id === row.note_id);
       return Boolean(note && (note.status === 'published' || this.ownsNotebook(note.notebook_id)));
     }
@@ -97,6 +97,7 @@ class FakeSupabase {
           db.tables[table] = db.tables[table].filter((r) => !targets.has(r));
           if (table === 'notes') {
             db.tables.images = db.tables.images.filter((img) => ![...targets].some((n) => n.id === img.note_id));
+            db.tables.note_figures = db.tables.note_figures.filter((f) => ![...targets].some((n) => n.id === f.note_id));
           }
           return { data: null, error: null };
         }
@@ -303,9 +304,11 @@ async function runTests() {
     assert(un.ok && row.status === 'draft' && row.published_at === null, 'Unpublish returns the note to draft');
     assert(un.ok && un.paths.publicPath === '/alice/dbms-notes', 'Unpublish returns the public path to revalidate');
 
+    db.tables.note_figures.push({ id: 'fig-1', note_id: NOTE_DRAFT, storage_path: `${ALICE}/figures/f.jpg` });
     const del = await deleteNote(db.client(), { noteId: NOTE_DRAFT });
     assert(del.ok && !noteRow(db, NOTE_DRAFT), 'Owner can delete a note');
-    assert(db.removedPaths.join(',') === `${ALICE}/a.jpg,${ALICE}/b.jpg`, "The note's photos are removed from storage");
+    assert(db.removedPaths.join(',') === `${ALICE}/a.jpg,${ALICE}/b.jpg,${ALICE}/figures/f.jpg`, "The note's photos and diagram crops are removed from storage");
+    assert(!db.tables.note_figures.some((f) => f.note_id === NOTE_DRAFT), 'Figure rows go with the note');
     assert(!db.tables.images.some((i) => i.note_id === NOTE_DRAFT), 'Image rows go with the note');
 
     const delPublished = await deleteNote(db.client(), { noteId: NOTE_PUBLISHED });

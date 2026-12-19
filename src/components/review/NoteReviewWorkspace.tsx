@@ -23,6 +23,7 @@ import {
   stripAllMarkers,
 } from '@/lib/review/markers';
 import { MAX_NOTE_TITLE_LENGTH } from '@/lib/validations/note';
+import { removeFigure } from '@/lib/figures/markdown';
 import {
   deleteNoteAction,
   publishNoteAction,
@@ -277,6 +278,45 @@ export function NoteReviewWorkspace({
     showToast(`Changed to “${editingWord.trim()}”`);
     closeFlag();
   };
+
+  const [figureVersions, setFigureVersions] = useState<Record<string, number>>({});
+  const [busyFigures, setBusyFigures] = useState<ReadonlySet<string>>(new Set());
+  const handleFigureRotate = useCallback(
+    async (figureId: string, direction: 'left' | 'right') => {
+      setBusyFigures((s) => new Set(s).add(figureId));
+      try {
+        const res = await fetch(`/api/figure/${figureId}/rotate`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ direction }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          showToast(body.error ?? 'Couldn’t turn the figure. Please try again.');
+          return;
+        }
+        setFigureVersions((v) => ({ ...v, [figureId]: (v[figureId] ?? 0) + 1 }));
+        showToast('Figure turned.');
+      } catch {
+        showToast('Couldn’t turn the figure. Check your connection and try again.');
+      } finally {
+        setBusyFigures((s) => {
+          const next = new Set(s);
+          next.delete(figureId);
+          return next;
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const handleFigureRemove = useCallback(
+    (figureId: string) => {
+      setContent((current) => removeFigure(current, figureId));
+      showToast('Figure removed. Save the draft to keep this change.');
+    },
+    [showToast]
+  );
 
   const resolveAll = () => {
     if (flagCount === 0) return;
@@ -648,7 +688,15 @@ export function NoteReviewWorkspace({
 
               {textMode === 'review' ? (
                 content.trim() ? (
-                  <FlaggedMarkdown content={content} activeOffset={openFlag?.offset ?? null} onFlagClick={handleFlagClick} />
+                  <FlaggedMarkdown
+                    content={content}
+                    activeOffset={openFlag?.offset ?? null}
+                    onFlagClick={handleFlagClick}
+                    onFigureRemove={handleFigureRemove}
+                    onFigureRotate={handleFigureRotate}
+                    figureVersions={figureVersions}
+                    busyFigures={busyFigures}
+                  />
                 ) : (
                   <p className="text-[15px] text-[var(--text-secondary)]">This note has no text yet. Switch to Edit text to write it.</p>
                 )

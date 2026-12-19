@@ -15,25 +15,65 @@ import {
   throwMappedGeminiError,
   type GeminiClient,
 } from '@/lib/pipeline/gemini';
+import { normalizeBox, type FigureBox, type FigureRotation } from '@/lib/figures/crop';
 
 /**
- * Strict 3-field Zod schema for the combined per-page Gemini response.
+ * A drawing the model found on the page. Boxes are checked later
+ * (normalizeBox), so a bad box drops that figure, not the whole page.
+ */
+export const pageFigureSchema = z.object({
+  box_2d: z.array(z.number()),
+  caption: z.string().default(''),
+  /** Edge of the image the tops of the drawing's letters point to. */
+  text_up: z.string().default('top'),
+});
+
+/** Clockwise turn that makes writing upright, from where its tops point. */
+export function rotationForTextUp(textUp: string): FigureRotation {
+  const edge = textUp.trim().toLowerCase();
+  if (edge === 'right') return 270;
+  if (edge === 'bottom') return 180;
+  if (edge === 'left') return 90;
+  return 0;
+}
+
+/**
+ * Strict Zod schema for the combined per-page Gemini response. "figures"
+ * (Phase 7) is optional so older or partial answers still parse.
  */
 export const combinedPageResponseSchema = z
   .object({
     raw_lines: z.array(extractedLineSchema),
     cleaned_markdown: z.string(),
     uncertain_words: z.array(z.string()),
+    figures: z.array(pageFigureSchema).optional(),
   })
   .strict();
 
 export type CombinedPageResponse = z.infer<typeof combinedPageResponseSchema>;
 
+/** A usable drawing: index matches the [[figure:N]] marker in cleaned_markdown. */
+export interface PageFigure {
+  index: number;
+  box: FigureBox;
+  caption: string;
+  rotation: FigureRotation;
+}
+
 export interface CombinedPageResult {
   raw_lines: ExtractedLine[];
   cleaned_markdown: string;
   uncertain_words: string[];
+  figures: PageFigure[];
   model: string;
+}
+
+/** Keeps figures with a usable box; indexes stay as the model numbered them (1-based). */
+export function usableFigures(figures: z.infer<typeof pageFigureSchema>[] | undefined): PageFigure[] {
+  return (figures ?? []).slice(0, 8).flatMap((f, i) => {
+    const box = normalizeBox(f.box_2d);
+    return box ? [{ index: i + 1, box, caption: f.caption.trim(), rotation: rotationForTextUp(f.text_up) }] : [];
+  });
 }
 
 export interface CombinedOptions {
@@ -82,8 +122,29 @@ export const combinedPageGeminiSchema: Schema = {
         type: Type.STRING,
       },
     },
+    figures: {
+      type: Type.ARRAY,
+      description: 'Drawings on the page (graphs, trees, flowcharts, charts, sketches); [] if none.',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          box_2d: {
+            type: Type.ARRAY,
+            description: '[ymin, xmin, ymax, xmax] of the drawing, integers 0-1000.',
+            items: { type: Type.INTEGER },
+          },
+          caption: { type: Type.STRING, description: 'Short plain description of the drawing.' },
+          text_up: {
+            type: Type.STRING,
+            enum: ['top', 'right', 'bottom', 'left'],
+            description: 'Edge of the image that the tops of the letters in the drawing point to.',
+          },
+        },
+        required: ['box_2d', 'caption', 'text_up'],
+      },
+    },
   },
-  required: ['raw_lines', 'cleaned_markdown', 'uncertain_words'],
+  required: ['raw_lines', 'cleaned_markdown', 'uncertain_words', 'figures'],
 };
 
 function foldPageUncertainWordsIntoLines(
@@ -224,6 +285,7 @@ export async function extractAndCleanPage(
     raw_lines: lines,
     cleaned_markdown: validated.data.cleaned_markdown.trim(),
     uncertain_words: allUncertainWords,
+    figures: usableFigures(validated.data.figures),
     model,
   };
 }
