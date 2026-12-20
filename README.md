@@ -93,7 +93,7 @@ Run the following checks directly in the Supabase SQL Editor or via authenticate
 ## Phase 1 Manual Test Checklist
 
 - [ ] **Theme Toggle:** Toggle between Light and Dark mode using the sun/moon icon in the header; verify preference persists on refresh.
-- [ ] **Live Username Availability:** Type `@admin` (reserved) -> rejected. Type `@-alice` or `@alice-` -> rejected. Type `@alice` -> shows green "Available" pill and preview `classleaf.com/alice`.
+- [ ] **Live Username Availability:** Type `@admin` (reserved) -> rejected. Type `@-alice` or `@alice-` -> rejected. Type `@alice` -> shows green "Available" pill and preview `classleaf.tricerolabs.com/alice`.
 - [ ] **Sign Up:** Register a new user with valid email, password, and username. Verify redirect to `/dashboard`.
 - [ ] **Session Persistence:** Refresh `/dashboard` -> user remains logged in via `@supabase/ssr` cookies.
 - [ ] **Create Notebook:** Open modal, enter title and slug, submit -> card appears in the dashboard.
